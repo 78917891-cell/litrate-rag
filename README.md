@@ -116,6 +116,12 @@
 ```
 .
 ├── backend/                    # FastAPI 服务
+│   ├── pdf_parser.py           # ① PDF 解析入口（MinerU / PyMuPDF）
+│   ├── ingest.py               # ② 入库入口（分块 + embedding + Qdrant + BM25）
+│   ├── retrieval.py            # ③ 检索入口（混合召回 + RRF + 精排 + 门控）
+│   ├── generation.py           # ④ 生成入口（Qwen-VL + 引用校验 + SSE 流式）
+│   ├── main.py                 # ⑤ 服务总入口（一键起 / --list-routes）
+│   ├── runtime.py              # 入口共用：加载 .env、造容器、降级告警
 │   └── app/
 │       ├── main.py             # 装配：中间件 / 路由 / 全局错误处理 / 生命周期
 │       ├── core/               # 配置校验、类型化错误、结构化日志、中间件
@@ -145,6 +151,36 @@
 ├── .env.example                # 环境变量样例
 └── data/                       # 运行时产物（论文、切图、SQLite、Qdrant、日志）
 ```
+
+### 5.1 五个流水线入口（可直接命令行跑）
+
+`backend/` 根目录的五个文件对应「PDF 解析 → 入库 → 检索 → 生成 → 服务」五步，
+每个都能独立执行，方便逐段验证链路、也方便答辩现场单独演示某一步。
+**它们是入口而非实现**——真正的逻辑在 `app/` 包里，入口只做装配与打印，避免两套实现漂移
+（有 `tests/test_cli_entries.py` 13 项测试锁住入口与实现的契约）。
+
+```bash
+cd backend
+
+python pdf_parser.py ../data/samples/msva.pdf               # ① 解析：统计 + 图/表/公式示例
+python pdf_parser.py msva.pdf --json out.json               #    导出完整结构化 JSON
+python pdf_parser.py msva.pdf --only figures                #    只看某一类元素
+
+python ingest.py ../data/samples/*.pdf                      # ② 入库：重复自动秒级复用
+python ingest.py msva.pdf --reingest                        #    忽略解析缓存重来一次
+
+python retrieval.py "这篇论文的核心创新点是什么？"            # ③ 检索：打印双路召回/融合/精排分
+python retrieval.py "Figure 3 在论证什么？" --top-k 4 --verbose
+
+python generation.py "损失函数中 lambda 是什么？"            # ④ 生成：答案 + 引用 + 检索轨迹
+python generation.py "..." --stream                         #    模拟 SSE 分块输出
+
+python main.py --list-routes                                # ⑤ 列出全部接口（不占端口）
+python main.py --port 8000                                  #    启动服务
+```
+
+> ⚠ 跑 ②③④ 前请先停掉正在运行的 uvicorn：Qdrant 本地文件模式不支持多进程，
+> 端口被占时会静默降级成内存库。入口脚本会显式告警（不会悄悄给假结果）。
 
 ---
 
@@ -256,7 +292,7 @@ python scripts/make_sample_pdf.py data/samples/msva2.pdf --title "Token Merging 
 
 ## 8. 测试与评测
 
-### 8.1 单元测试（pytest，254 个用例）
+### 8.1 单元测试（pytest，276 个用例）
 
 ```bash
 cd backend && python -m pytest tests/ -q        # 254 passed

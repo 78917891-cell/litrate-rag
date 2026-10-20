@@ -13,6 +13,7 @@
 | RAG 主管线**已经存在且能跑通** | 实测端到端：论文列表 → 提问 → 返回带 `[E1]/[E2]` 引用 + 页码 + 图号的答案（见第 6 节实录） |
 | 评测三件套不是"先于主系统"存在 | `docs/EVAL_REPORT.md` 里的 Recall@6 必须先有完整检索链路才算得出来；它是**跑在主系统之上的** |
 | 本仓库采用子目录分层命名 | 功能等价，命名不同：`pdf_parser.py` → `backend/app/adapters/pdf_parser.py`，详见下表 |
+| 另外补了一层「五个入口」 | ✅ 为对齐你的文件清单，`backend/` 根目录已新增 `pdf_parser.py` / `ingest.py` / `retrieval.py` / `generation.py` / `main.py`，每个都可命令行直接跑（是入口，不是第二套实现） |
 
 ---
 
@@ -65,6 +66,25 @@
 | 幂等 / 增量 | ✅ 内容 sha256 去重，重复上传秒级复用 | `tests/test_incremental_ingest.py`（8 例） |
 
 **实测数据**：2 篇论文、30 个分块、2 张插图 PNG、SQLite 中 `papers.status = ready`。
+
+---
+
+## 6.5 五个流水线入口（新增，命令行可直接跑）
+
+为对齐「按文件名分步验证」的习惯，`backend/` 根目录新增五个入口；它们**不复制业务逻辑**，
+只做「加载 .env → 造容器 → 调用 app/ 里的实现 → 打印结果」，避免两套实现日后漂移
+（`tests/test_cli_entries.py` 13 项测试锁住入口与实现的契约）。
+
+| 入口 | 对应步骤 | 命令示例 | 实测输出 |
+| --- | --- | --- | --- |
+| `pdf_parser.py` | 第 2 步 | `python pdf_parser.py ../data/samples/msva.pdf --stats` | 4 页 / 9 个元素（6 text + 2 table + 1 formula）/ LaTeX 与 bbox 正常 |
+| `ingest.py` | 第 3 步 | `python ingest.py ../data/samples/*.pdf` | 重复文件命中 sha256 → 「复用 1 篇」，未重复入库 |
+| `retrieval.py` | 第 4 步 | `python retrieval.py "这篇论文的核心创新点是什么？" --top-k 3` | 稠密 20 hits + BM25 0 hits → 融合 20 → 门控丢 1 条噪声 |
+| `generation.py` | 第 5 步 | `python generation.py "损失函数中 lambda 是什么？" --stream` | 4 条证据含 LaTeX 符号释义 + 配图 URL，流式分块正常 |
+| `main.py` | 第 6 步 | `python main.py --list-routes` | 45 个业务接口全部列出（不占端口） |
+
+> ⚠ 跑 `ingest.py` / `retrieval.py` / `generation.py` 前先停掉 uvicorn：
+> Qdrant 本地文件模式单进程锁，被占时会降级成内存库。入口已内置显式告警。
 
 ---
 
