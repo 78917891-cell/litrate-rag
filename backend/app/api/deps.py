@@ -12,6 +12,7 @@ from app.services.feedback import FeedbackService
 from app.services.generation import GenerationService
 from app.services.ingestion import IngestionService
 from app.services.papers import PaperService
+from app.services.project import ProjectService
 
 
 def container(request: Request) -> Container:
@@ -42,6 +43,10 @@ def feedback_service(request: Request) -> FeedbackService:
     return request.app.state.feedback_service  # type: ignore[no-any-return]
 
 
+def project_service(request: Request) -> ProjectService:
+    return request.app.state.project_service  # type: ignore[no-any-return]
+
+
 ContainerDep = Annotated[Container, Depends(container)]
 PaperServiceDep = Annotated[PaperService, Depends(paper_service)]
 GenerationServiceDep = Annotated[GenerationService, Depends(generation_service)]
@@ -49,3 +54,4 @@ ComparisonServiceDep = Annotated[ComparisonService, Depends(comparison_service)]
 IngestionServiceDep = Annotated[IngestionService, Depends(ingestion_service)]
 ChatHistoryServiceDep = Annotated[ChatHistoryService, Depends(chat_history_service)]
 FeedbackServiceDep = Annotated[FeedbackService, Depends(feedback_service)]
+ProjectServiceDep = Annotated[ProjectService, Depends(project_service)]

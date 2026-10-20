@@ -1,10 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Badge, Card, Empty, ErrorBar, SectionTitle, Spinner } from "@/components/ui";
-import { api } from "@/lib/api";
+import { Badge, Button, Card, Empty, ErrorBar, SectionTitle, Spinner } from "@/components/ui";
+import { api, compareCsvUrl } from "@/lib/api";
 import type { CompareResponse, Paper } from "@/lib/types";
 import { truncate } from "@/lib/format";
+
+/** 来源标记：原文=论文里直接写到；推算=正则抽取/换算得出；生成=模型归纳 */
+function sourceTone(src: string | undefined): string {
+  if (src === "原文") return "bg-emerald-50 text-emerald-700";
+  if (src === "推算") return "bg-sky-50 text-sky-700";
+  if (src === "生成") return "bg-violet-50 text-violet-700";
+  return "";
+}
 
 export default function ComparePage() {
   const [papers, setPapers] = useState<Paper[]>([]);
@@ -111,7 +119,34 @@ export default function ComparePage() {
             </Card>
           )}
 
+          {result.metric_notes.length > 0 && (
+            <Card>
+              <SectionTitle
+                title="指标差值"
+                hint="同一指标在不同论文间的最优排名与相对提升幅度"
+              />
+              <ul className="space-y-1.5">
+                {result.metric_notes.map((note, i) => (
+                  <li key={i} className="flex gap-2 text-xs leading-relaxed text-ink-700">
+                    <span className="shrink-0 text-brand-600">▸</span>
+                    <span>{note}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
           <Card padded={false} className="overflow-x-auto">
+            <div className="flex items-center justify-between border-b border-ink-200 px-3 py-2">
+              <span className="text-xs font-medium text-ink-700">结构化对比表</span>
+              <a
+                href={compareCsvUrl(selected)}
+                download="literag_compare.csv"
+                className="btn-ghost px-2.5 py-1 text-[11px]"
+              >
+                导出 CSV
+              </a>
+            </div>
             <table className="w-full min-w-[640px] border-collapse text-sm">
               <thead>
                 <tr className="bg-ink-50">
@@ -128,11 +163,22 @@ export default function ComparePage() {
                     <td className="border-b border-ink-100 px-3 py-2.5 text-xs font-medium text-ink-900">
                       {row["对比维度"]}
                     </td>
-                    {result.columns.slice(1).map((c) => (
-                      <td key={c} className="border-b border-ink-100 px-3 py-2.5 text-xs leading-relaxed text-ink-700">
-                        {row[c] || "—"}
-                      </td>
-                    ))}
+                    {result.columns.slice(1).map((c) => {
+                      const src = result.row_sources?.[row["对比维度"]]?.[c];
+                      const tone = sourceTone(src);
+                      return (
+                        <td key={c} className="border-b border-ink-100 px-3 py-2.5 text-xs leading-relaxed text-ink-700">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span className="min-w-0">{row[c] || "—"}</span>
+                            {tone && (
+                              <span className={`chip shrink-0 !px-1.5 !py-0 !text-[10px] ${tone}`}>
+                                {src}
+                              </span>
+                            )}
+                          </span>
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>
@@ -152,9 +198,17 @@ export default function ComparePage() {
                   {[
                     ["核心创新点", card.innovation],
                     ["方法要点", card.method],
+                    ["骨干网络", card.backbone],
+                    ["输入分辨率", card.resolution],
+                    ["参数量", card.params],
+                    ["FLOPs", card.flops],
                     ["数据集", card.dataset],
                     ["主要指标", card.metrics],
-                  ].map(([k, v]) => (
+                    ["训练策略", card.train_strategy],
+                    ["局限性", card.limitations],
+                  ]
+                    .filter(([, v]) => v)
+                    .map(([k, v]) => (
                     <div key={k}>
                       <dt className="text-[11px] font-medium text-ink-500">{k}</dt>
                       <dd className="leading-relaxed text-ink-800">{v || "证据中未提及"}</dd>

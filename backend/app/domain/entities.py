@@ -53,6 +53,7 @@ class Chunk:
     image_url: str = ""
     figure_no: str = ""
     table_no: str = ""
+    ref_anchors: list[str] = field(default_factory=list)  # 正文里出现的 Fig./Table/Eq. 引用锚点（如 ["fig3","table2"]）
     token_estimate: int = 0
 
 

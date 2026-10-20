@@ -168,6 +168,7 @@ class GenerationService:
                 titles.append(paper.title)
 
         candidates: list[TraceCandidate] = []
+        gate = outcome.gate_threshold or 0.0
         for i, hit in enumerate(outcome.candidates):
             selected = i < len(evidences)
             candidates.append(
@@ -184,6 +185,7 @@ class GenerationService:
                     fused_score=round(hit.fused_score, 6),
                     rerank_score=round(hit.rerank_score, 6),
                     selected=selected,
+                    below_gate=gate > 0 and hit.rerank_score < gate,
                     preview=hit.chunk.text[:120],
                 )
             )
@@ -197,6 +199,8 @@ class GenerationService:
             top_k=top_k,
             evidence_budget=budget,
             evidence_tokens=sum(estimate_tokens(b) for b in (blocks or [])),
+            noise_filtered=outcome.noise_filtered,
+            gate_threshold=round(outcome.gate_threshold, 6),
             candidates=candidates,
         )
 

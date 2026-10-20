@@ -11,7 +11,18 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.deps import ContainerDep  # noqa: F401 - 保持依赖别名可用
-from app.api.routes import chat, compare, devlogs, export, health, papers, sessions
+from app.api.routes import (
+    chat,
+    compare,
+    devlogs,
+    export,
+    glossary,
+    health,
+    papers,
+    projects,
+    prompts,
+    sessions,
+)
 from app.core.config import get_settings
 from app.core.errors import AppError, ValidationFailedError
 from app.core.logging import get_logger, get_request_id, init_logging
@@ -23,6 +34,7 @@ from app.services.feedback import FeedbackService
 from app.services.generation import GenerationService
 from app.services.ingestion import IngestionService
 from app.services.papers import PaperService
+from app.services.project import ProjectService
 
 logger = get_logger("literag")
 
@@ -45,6 +57,7 @@ async def lifespan(app: FastAPI):
     app.state.comparison_service = ComparisonService(container)
     app.state.chat_history_service = ChatHistoryService(container)
     app.state.feedback_service = FeedbackService(container)
+    app.state.project_service = ProjectService(container)
 
     logger.info(
         "service_started",
@@ -95,6 +108,9 @@ def create_app() -> FastAPI:
     api_router.include_router(devlogs.router)
     api_router.include_router(sessions.router)
     api_router.include_router(export.router)
+    api_router.include_router(prompts.router)
+    api_router.include_router(projects.router)
+    api_router.include_router(glossary.router)
     app.include_router(api_router)
 
     # 探针直接挂在根路径，方便容器与前端探活

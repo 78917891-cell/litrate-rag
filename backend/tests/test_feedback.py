@@ -96,3 +96,24 @@ class TestFeedbackStats:
         service.submit(_in(rating="down", comment="first"))
         service.submit(_in(rating="down", comment="second"))
         assert service.bad_cases()[0]["comment"] == "second"
+
+    def test_error_type_stored_and_returned(self, service):
+        out = service.submit(
+            _in(rating="down", error_type="metric", comment="把 mIoU 数值说错了")
+        )
+        assert out.feedback_id
+        bad = service.bad_cases()
+        assert bad[0]["error_type"] == "metric"
+
+    def test_error_type_schema_rejects_unknown(self, service):
+        with pytest.raises(Exception):
+            service.submit(_in(rating="down", error_type="not_a_type"))
+
+    def test_stats_groups_by_error_type(self, service):
+        service.submit(_in(rating="down", error_type="hallucination"))
+        service.submit(_in(rating="down", error_type="metric"))
+        service.submit(_in(rating="down", error_type="metric"))
+        service.submit(_in(rating="up"))  # 好评不计入错误类型
+        stats = service.stats()
+        assert stats.by_error_type == {"hallucination": 1, "metric": 2}
+        assert stats.down == 3

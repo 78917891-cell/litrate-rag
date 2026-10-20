@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Response
 
 from app.api.deps import ContainerDep
+from app.pipelines.prompts import PROMPT_VERSION
 
 router = APIRouter(tags=["health"])
 
@@ -32,7 +33,8 @@ def ready(container: ContainerDep) -> dict:
 @router.get("/system/capabilities")
 def capabilities(container: ContainerDep) -> dict:
     caps = container.capabilities()
-    caps["prompt_version"] = "v1.2"
+    # 版本号以代码常量为准，避免"文档写 v1.2、代码其实还是 v1.1"的不一致
+    caps["prompt_version"] = PROMPT_VERSION
     caps["bm25_docs"] = container.bm25.count()
     caps["vector_docs"] = container.vector.count()
     return caps

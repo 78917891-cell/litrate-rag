@@ -12,6 +12,10 @@ import type {
   PaperFacets,
   PaperFilters,
   Preset,
+  Project,
+  ProjectAnnotation,
+  ProjectDetail,
+  PromptVersionList,
   Session,
   SessionDetail,
   UploadResult,
@@ -158,6 +162,8 @@ export const api = {
     answer: string;
     rating: "up" | "down";
     comment?: string;
+    /** Bad Case 错误类型，仅在点踩时有意义 */
+    error_type?: string;
     paper_ids?: string[];
   }) =>
     request<FeedbackOut>("/chat/feedback", {
@@ -206,6 +212,53 @@ export const api = {
     const s = qs.toString();
     return request<{ total: number; items: DevLogRecord[] }>(`/devlogs${s ? `?${s}` : ""}`);
   },
+  // ---- Prompt 版本管理 ----
+  promptVersions: () => request<PromptVersionList>("/prompts/versions"),
+  currentPromptVersion: () => request<{ version: string }>("/prompts/current"),
+
+  // ---- 研读项目持久化 ----
+  createProject: (payload: {
+    name?: string;
+    description?: string;
+    paper_ids?: string[];
+    session_ids?: string[];
+  }) =>
+    request<Project>("/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  listProjects: (limit = 50) => request<Project[]>(`/projects?limit=${limit}`),
+  getProject: (id: string) => request<ProjectDetail>(`/projects/${id}`),
+  updateProject: (
+    id: string,
+    payload: {
+      name?: string;
+      description?: string;
+      paper_ids?: string[];
+      session_ids?: string[];
+    },
+  ) =>
+    request<Project>(`/projects/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  deleteProject: (id: string) => request<{ deleted: string }>(`/projects/${id}`, { method: "DELETE" }),
+  addAnnotation: (
+    projectId: string,
+    payload: { content: string; paper_id?: string; target_type?: string; target_id?: string },
+  ) =>
+    request<ProjectAnnotation>(`/projects/${projectId}/annotations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  listAnnotations: (projectId: string) =>
+    request<ProjectAnnotation[]>(`/projects/${projectId}/annotations`),
+  deleteAnnotation: (id: string) =>
+    request<{ deleted: string }>(`/annotations/${id}`, { method: "DELETE" }),
+
   devlogStats: () => request<{ total: number; by_kind: Record<string, number> }>("/devlogs/stats"),
   exportDevlogs: (limit = 200) =>
     request<{ markdown: string }>(`/devlogs/export?limit=${limit}`).then((r) => r.markdown),
@@ -214,4 +267,10 @@ export const api = {
 export function pdfFileUrl(paperId: string, page?: number): string {
   const base = `${API_BASE}/papers/${paperId}/file`;
   return page ? `${base}#page=${page}` : base;
+}
+
+/** 对比表 CSV 导出地址：后端返回 attachment，直接用 <a download> 触发即可 */
+export function compareCsvUrl(paperIds: string[]): string {
+  const qs = paperIds.map((id) => `paper_ids=${encodeURIComponent(id)}`).join("&");
+  return `${API_BASE}/compare/export?${qs}`;
 }

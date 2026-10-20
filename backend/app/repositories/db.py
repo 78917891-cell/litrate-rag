@@ -99,12 +99,39 @@ CREATE TABLE IF NOT EXISTS feedback (
     answer      TEXT NOT NULL DEFAULT '',
     rating      TEXT NOT NULL DEFAULT 'up',
     comment     TEXT NOT NULL DEFAULT '',
+    error_type  TEXT NOT NULL DEFAULT '',
     paper_ids   TEXT NOT NULL DEFAULT '[]',
     created_at  TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
 CREATE INDEX IF NOT EXISTS idx_feedback_rating ON feedback(rating);
+
+-- 研读项目：一次科研任务 = 多篇论文 + 多次对话 + 报告 + 对比表 + 批注
+CREATE TABLE IF NOT EXISTS study_projects (
+    project_id   TEXT PRIMARY KEY,
+    name         TEXT NOT NULL DEFAULT '',
+    description  TEXT NOT NULL DEFAULT '',
+    paper_ids    TEXT NOT NULL DEFAULT '[]',
+    session_ids  TEXT NOT NULL DEFAULT '[]',
+    created_at   TEXT NOT NULL DEFAULT '',
+    updated_at   TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_projects_updated ON study_projects(updated_at);
+
+-- 项目批注：可挂在论文 / 分块 / 图 / 表上
+CREATE TABLE IF NOT EXISTS annotations (
+    annotation_id TEXT PRIMARY KEY,
+    project_id    TEXT NOT NULL,
+    paper_id      TEXT NOT NULL DEFAULT '',
+    target_type   TEXT NOT NULL DEFAULT 'paper',
+    target_id     TEXT NOT NULL DEFAULT '',
+    content       TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_annotations_project ON annotations(project_id, created_at);
 """
 
 
@@ -134,6 +161,10 @@ class Database:
         existing = {row[1] for row in conn.execute("PRAGMA table_info(papers)").fetchall()}
         if "content_hash" not in existing:
             conn.execute("ALTER TABLE papers ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''")
+            conn.commit()
+        fb_cols = {row[1] for row in conn.execute("PRAGMA table_info(feedback)").fetchall()}
+        if "error_type" not in fb_cols:
+            conn.execute("ALTER TABLE feedback ADD COLUMN error_type TEXT NOT NULL DEFAULT ''")
             conn.commit()
 
     def _new_conn(self) -> sqlite3.Connection:

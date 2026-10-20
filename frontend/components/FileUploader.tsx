@@ -60,6 +60,15 @@ export default function FileUploader({
       {names.length > 0 && !busy && (
         <p className="mt-2 truncate text-xs text-ink-500">最近选择：{names.join("、")}</p>
       )}
+
+      <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-left">
+        <p className="text-[11px] font-semibold text-amber-900">使用与版权提示</p>
+        <ul className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-amber-800">
+          <li>· 请仅上传你有权使用的文献（自购、机构授权或开放获取版本）。</li>
+          <li>· 系统仅在本机解析与建索引，不会对外分发原文；引用信息仅供个人研读与综述写作参考。</li>
+          <li>· 涉及第三方图表、公式与数据集时，请遵循原文许可协议并规范标注出处。</li>
+        </ul>
+      </div>
     </div>
   );
 }

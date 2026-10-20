@@ -31,6 +31,7 @@ class FeedbackRepository:
         answer: str = "",
         rating: str,
         comment: str = "",
+        error_type: str = "",
         paper_ids: list[str] | None = None,
     ) -> dict:
         import json
@@ -45,12 +46,13 @@ class FeedbackRepository:
             "answer": answer[:8000],
             "rating": rating,
             "comment": comment[:2000],
+            "error_type": error_type[:20],
             "paper_ids": json.dumps(list(paper_ids or []), ensure_ascii=False),
             "created_at": _now(),
         }
         self.db.execute(
             "INSERT INTO feedback(feedback_id,session_id,message_id,question,answer,"
-            "rating,comment,paper_ids,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            "rating,comment,error_type,paper_ids,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
             tuple(record.values()),
         )
         return record
@@ -58,7 +60,7 @@ class FeedbackRepository:
     def list_recent(self, limit: int = 100, rating: str = "") -> list[dict]:
         sql = (
             "SELECT feedback_id,session_id,message_id,question,answer,rating,comment,"
-            "paper_ids,created_at FROM feedback"
+            "error_type,paper_ids,created_at FROM feedback"
         )
         params: list[object] = []
         if rating:
@@ -70,7 +72,7 @@ class FeedbackRepository:
         return self.db.query_all(sql, params)
 
     def stats(self) -> dict:
-        """聚合统计：总数 / 好评 / 差评 / 好评率 + 按论文维度分布。"""
+        """聚合统计：总数 / 好评 / 差评 / 好评率 + 按错误类型分布（用于 bad case 复盘）。"""
         rows = self.db.query_all(
             "SELECT rating, COUNT(*) AS n FROM feedback GROUP BY rating"
         )
@@ -78,9 +80,16 @@ class FeedbackRepository:
         up = int(by_rating.get(RATING_UP, 0))
         down = int(by_rating.get(RATING_DOWN, 0))
         total = up + down
+        by_error_type: dict[str, int] = {}
+        for r in self.db.query_all(
+            "SELECT error_type, COUNT(*) AS n FROM feedback "
+            "WHERE rating='down' AND error_type<>'' GROUP BY error_type"
+        ):
+            by_error_type[r["error_type"]] = int(r["n"])
         return {
             "total": total,
             "up": up,
             "down": down,
             "up_rate": round(up / total, 4) if total else 0.0,
+            "by_error_type": by_error_type,
         }

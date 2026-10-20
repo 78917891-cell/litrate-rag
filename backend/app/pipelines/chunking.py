@@ -15,8 +15,19 @@ from app.domain.entities import Chunk, Element, ElementType
 FIGURE_NO_RE = re.compile(r"(?:figure|fig\.?|图)\s*(\d+[a-zA-Z]?)", re.I)
 TABLE_NO_RE = re.compile(r"(?:table|tab\.?|表)\s*(\d+[a-zA-Z]?)", re.I)
 
+# 正文里出现的图/表/公式引用锚点：用于"问某张图时联动正文分析句 + 原图 + caption"三件套召回。
+# 普通论文 RAG 只召回 caption，会漏掉正文对这张图的分析句子（如 "As shown in Fig.3 ..."），回答不完整。
+REF_ANCHOR_RE = re.compile(
+    r"(?:figure|fig\.?|图)\s*(\d+[a-zA-Z]?)|"
+    r"(?:table|tab\.?|表)\s*(\d+[a-zA-Z]?)|"
+    r"(?:eq\.?(?:uation)?|公式)\s*(\d+[a-zA-Z]?)",
+    re.I,
+)
+
 MAX_CHILD_CHARS = 620
 MAX_PARENT_CHARS = 2400
+# 小节内相邻子块保留末句 overlap（按字符约 15%），防止 "As shown in Fig.3 ..." 这类句子被分块边界切断
+CHILD_OVERLAP_CHARS = int(MAX_CHILD_CHARS * 0.15)
 SENT_SPLIT_RE = re.compile(r"(?<=[.!?。！？；;])\s+")
 
 # 公式符号词典：把希腊字母/数学符号翻成可检索的英文与中文词。
@@ -67,6 +78,42 @@ def _symbol_glossary(text: str) -> str:
             seen.add(name)
             out.append(name)
     return " ".join(out)
+
+
+def _extract_anchors(text: str) -> list[str]:
+    """抽取正文里的图/表/公式引用锚点，归一化为 fig3 / table2 / eq4 形式。
+
+    检索时若用户问"Figure 3"，这些锚点用来把"正文分析句 + 原图 + caption"
+    三件套联动召回（普通论文 RAG 只召回 caption，会漏掉正文对图的分析句）。
+    """
+    out: list[str] = []
+    for m in REF_ANCHOR_RE.finditer(text or ""):
+        if m.group(1):
+            out.append(f"fig{m.group(1)}")
+        elif m.group(2):
+            out.append(f"table{m.group(2)}")
+        elif m.group(3):
+            out.append(f"eq{m.group(3)}")
+    seen: set[str] = set()
+    res: list[str] = []
+    for a in out:
+        if a not in seen:
+            seen.add(a)
+            res.append(a)
+    return res
+
+
+def _tail_overlap(buffer: list[str]) -> str:
+    """取子块末句作为与下一块的 overlap 内容（约 15% 字符上限）。
+
+    超长单句则取尾部若干字符，避免把"As shown in Fig.3 ..."这类跨块句子拦腰切断。
+    """
+    if not buffer:
+        return ""
+    last = buffer[-1]
+    if len(last) <= CHILD_OVERLAP_CHARS:
+        return last
+    return last[-CHILD_OVERLAP_CHARS:]
 
 
 def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> list[Chunk]:
@@ -127,10 +174,13 @@ def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> lis
                     page=buffer_page,
                     section_path=section_path,
                     element_type=ElementType.text,
+                    ref_anchors=_extract_anchors(text),
                     token_estimate=estimate_tokens(text),
                 )
             )
-            buffer, buffer_len = [], 0
+            # 与下一块的 overlap：把末句带入下一块开头，避免句子在分块边界被拦腰截断
+            tail = _tail_overlap(buffer)
+            buffer, buffer_len = ([tail] if tail else []), (len(tail) if tail else 0)
 
         for el in group:
             if el.element_type is not ElementType.text:
@@ -159,6 +209,7 @@ def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> lis
                         image_url=el.image_url,
                         figure_no=figure_no,
                         table_no=table_no,
+                        ref_anchors=[],
                         token_estimate=estimate_tokens(_indexable(el, title=title)),
                     )
                 )

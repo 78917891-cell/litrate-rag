@@ -36,6 +36,15 @@
 13. **证据冲突检测**：同一指标在不同论文出现不同数值、或立场相反时，回答前插入 ⚠️ 冲突提示卡（可跳转原文核对）
 14. **学术元数据自动补全 + 过滤检索**：入库时从首页抽取作者 / 年份 / 发表处（26 个顶会期刊规则），论文库支持关键词 / 年份 / 会议 / 作者组合筛选
 15. **Token 预算动态调度**：按问题意图自适应 topK 与证据预算（普通 6 / 3200 tokens → 对比 10 / 4480 tokens），超预算先压缩摘要后丢弃，编号不重排保证 `[E*]` 引用映射
+16. **置信门控噪声过滤**：精排分低于（最高分 × 门控比）的候选直接判为噪声丢弃，不送生成；轨迹面板高亮被门控的行并给出阈值
+17. **交叉引用锚点联动召回** ⭐：分块时抽取正文里的 `Fig.X / Table.X / Eq.X` 引用锚点，提问图表编号时把「正文分析句 + caption + 原图」三件套一起召回（普通论文 RAG 只召回 caption，会漏掉正文对图的分析句）
+18. **子块语义 overlap**：小节内相邻子块带末句重叠（约 15%），避免关键句正好被切在分块边界上
+19. **对比结构化增强**：10 个统一维度自动识别（创新点/方法/骨干网络/分辨率/参数量/FLOPs/数据集/指标/训练策略/局限性），每格标注来源（原文/推算/生成），跨论文指标自动算差值并识别**并列**，一键 **导出 CSV**
+20. **研读项目持久化** ⭐：一次科研任务 = 多篇论文 + 多次会话 + 研读批注，刷新或重启后接着上次进度；项目删除时批注级联清理，会话本身不连带丢失
+21. **Bad Case 错误类型标注与复盘面板**：点踩必须选错误类型（幻觉/引用/图表/数值/其他），面板按类型聚合分布并可点选过滤，直接反哺 Prompt 迭代
+22. **术语词典**：54 条中英查询扩展词表 + 论文级缩写抽取（`Vision Transformer (ViT)` 这类定义与裸用缩写都能捕到）+ 数学符号释义；纯规则实现，降级模式下同样可用
+23. **Prompt 版本管理页**：每个版本记录「上一版暴露的问题 → 本版改动」，当前版本号直接读代码常量，杜绝文档与代码不一致
+24. **轻量缓存与增量入库**：按文件内容 sha256 去重，重复上传秒级返回 `reused`；解析结果按 hash 落盘缓存
 
 ---
 
@@ -118,11 +127,22 @@
 │       ├── domain/             # 纯数据结构
 │       └── cli.py              # 命令行：导入论文 / 提问 / 导出日志
 ├── frontend/                   # Next.js 14 前端
-│   ├── app/                    # 论文库 / 预览页 / 对话页 / 对比页 / 开发日志页
-│   ├── components/             # 上传、卡片、大纲、证据卡、Markdown 渲染等
+│   ├── app/
+│   │   ├── page.tsx            # 论文库（上传 / 筛选 / 管理）
+│   │   ├── papers/[paperId]/   # PDF 预览 + 大纲 + 图表画廊
+│   │   ├── chat/               # 精读对话（引用跳转 / 轨迹 / 冲突 / 反馈）
+│   │   ├── compare/            # 横向对比（维度表 / 来源标记 / 指标差值 / CSV）
+│   │   ├── projects/           # 研读项目（论文聚合 + 批注）
+│   │   ├── feedback/           # Bad Case 复盘面板
+│   │   ├── prompts/            # Prompt 版本管理
+│   │   └── devlog/             # 开发日志（运行时留痕 + 演进记录）
+│   ├── components/             # 上传、卡片、大纲、证据卡、轨迹面板、Markdown 渲染等
 │   └── lib/                    # 类型契约、API 客户端、SSE 客户端
 ├── docs/                       # PROMPT_LOG.md（演进日志）、申报文档、演示脚本
 ├── scripts/                    # sync_prompt_log.py（文档 → 前端模块同步）
+├── docker-compose.yml          # 一键起 Qdrant（可选 full profile 起全栈）
+├── requirements.txt            # 根级依赖清单（与 backend/requirements.txt 同步）
+├── .env.example                # 环境变量样例
 └── data/                       # 运行时产物（论文、切图、SQLite、Qdrant、日志）
 ```
 
@@ -169,6 +189,22 @@ cp .env.local.example .env.local
 npm run dev                     # http://localhost:3000
 ```
 
+### 可选：用 Docker 起独立 Qdrant
+
+默认 `QDRANT_MODE=local`（qdrant-client 本地文件模式），**不装 Docker 也能完整跑通**。
+只有想用独立向量库服务时才需要：
+
+```bash
+docker compose up -d            # 只起 Qdrant（6333/6334）
+# 然后把 backend/.env 里的 QDRANT_MODE 改成 server
+```
+
+需要整栈一键复现（评委机器没有 Python/Node 时）：
+
+```bash
+docker compose --profile full up -d   # Qdrant + 后端 + 前端
+```
+
 ### 没有真实论文时的自测样本
 
 ```bash
@@ -202,7 +238,17 @@ python scripts/make_sample_pdf.py data/samples/msva2.pdf --title "Token Merging 
 | GET | `/api/v1/export/bibtex/{paper_id}` | 单篇论文 BibTeX 条目 |
 | GET | `/api/v1/export/bibtex?paper_ids=a&paper_ids=b` | 多篇论文 BibTeX（批量） |
 | POST | `/api/v1/export/docx` | 对话导出为 Word（无依赖 OOXML 生成） |
-| POST | `/api/v1/compare` | 多篇论文横向对比 |
+| POST | `/api/v1/compare` | 多篇论文横向对比（含统一维度、来源标记、指标差值） |
+| GET | `/api/v1/compare/export?paper_ids=a&paper_ids=b` | 对比表导出 CSV |
+| POST/GET/PUT/DELETE | `/api/v1/projects[/{id}]` | 研读项目 CRUD（多篇论文 + 会话聚合） |
+| POST | `/api/v1/projects/{id}/annotations` | 新增研读批注 |
+| GET | `/api/v1/projects/{id}/annotations` | 项目批注列表 |
+| DELETE | `/api/v1/projects/annotations/{aid}` | 删除批注 |
+| GET | `/api/v1/glossary` | 中英查询扩展词典（54 条） |
+| GET | `/api/v1/glossary/paper/{id}` | 单篇论文术语表（缩写 + 符号释义） |
+| GET | `/api/v1/glossary/symbols` | 数学符号名字典 |
+| GET | `/api/v1/prompts/versions` | Prompt 版本档案（含演进原因与改动点） |
+| GET | `/api/v1/prompts/current` | 当前生效 Prompt 版本号 |
 | GET | `/api/v1/devlogs` | 开发日志（可按 kind / paper 过滤） |
 | GET | `/api/v1/devlogs/export` | 导出 Markdown 版 Prompt 日志 |
 
@@ -210,16 +256,18 @@ python scripts/make_sample_pdf.py data/samples/msva2.pdf --title "Token Merging 
 
 ## 8. 测试与评测
 
-### 8.1 单元测试（pytest，192 个用例）
+### 8.1 单元测试（pytest，254 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q        # 192 passed
+cd backend && python -m pytest tests/ -q        # 254 passed
 ```
 
-覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典）、BM25 分词与打分、
-RRF 融合、多篇均衡、证据预算两级裁剪（压缩 + 丢弃 + 编号不重排）、引用解析、降级组装、
-重试策略、查询扩展词典、元数据抽取（会议 / 年份 / 作者 26 条规则）、论文仓储过滤与通配符转义、
-图片分辨率自适应缩放、评测指标函数本身、评测题库完整性。
+覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
+BM25 分词与打分、RRF 融合、多篇均衡、证据预算两级裁剪（压缩 + 丢弃 + 编号不重排）、
+**置信门控噪声过滤**、引用解析、降级组装、重试策略、查询扩展词典、**术语缩写抽取**、
+元数据抽取（会议 / 年份 / 作者 26 条规则）、论文仓储过滤与通配符转义、
+**对比维度抽取与指标差值（含并列判定）**、**研读项目 CRUD 与批注级联**、
+**内容哈希去重**、Prompt 版本一致性、图片分辨率自适应缩放、评测指标函数本身、评测题库完整性。
 
 ### 8.2 检索与生成评测（Naive vs 改进版）
 
@@ -247,6 +295,13 @@ nDCG@6 从 0.638 → 0.888（+39%），引用准确率 1.000，数值保真率 0
 | 防幻觉 | 问一个论文里没有的东西 | 回答"证据中未提及"，而不是编造 |
 | 重复上传 | 同一 PDF 传两次 | 第二次 `reused=true` 秒级返回，不重复解析 |
 | 损坏文件 | 传非 PDF 字节流 | 友好中文错误（"PDF 无法打开，文件可能已损坏"），不影响其他论文 |
+| 锚点联动 | "Figure 3 的结论和正文哪句话对应？" | 同时召回正文分析句 + caption + 原图（三件套） |
+| 噪声门控 | 问一个边缘相关问题 | 轨迹面板显示"噪声过滤 N"，被门控行灰显并标 ✕ |
+| 对比导出 | 对比 2 篇后点"导出 CSV" | 下载 `literag_compare.csv`，含 10 维度 + 来源列 |
+| 研读项目 | 新建项目 → 加论文 → 写批注 → 刷新 | 重开页面进度仍在；删项目批注级联清除 |
+| Bad Case | 点踩 → 选"图表理解错误" → 提交 | Bad Case 页按类型聚合，可点选过滤 |
+| 术语词典 | 打开论文术语表 | 列出 ViT / mIoU / Swin-B 等缩写与符号释义 |
+| Prompt 版本 | 打开 Prompt 版本页 | 当前版本与代码常量一致，含每版问题与改动 |
 
 ---
 
@@ -259,7 +314,7 @@ nDCG@6 从 0.638 → 0.888（+39%），引用准确率 1.000，数值保真率 0
 - [x] `docs/EVAL_REPORT.md` —— 评测报告（20 题 / Naive vs 改进版 / 评测驱动改进记录）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明
 - [x] `答辩PPT/答辩PPT.pptx` —— 8 页学术风答辩演示（封面 / 痛点 / 架构 / 创新点矩阵 / 演示流程 / 评测对比 / Vibe Coding 特色 / 局限与展望）
-- [x] 单元测试 192 个（pytest）
+- [x] 单元测试 255 个（pytest）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [ ] 演示视频（建议 3~5 分钟，脚本已备好）
 

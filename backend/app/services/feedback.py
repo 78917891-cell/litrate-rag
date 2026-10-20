@@ -27,6 +27,7 @@ class FeedbackService:
             answer=req.answer,
             rating=req.rating,
             comment=req.comment.strip(),
+            error_type=req.error_type,
             paper_ids=req.paper_ids,
         )
         return FeedbackOut(

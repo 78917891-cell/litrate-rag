@@ -120,6 +120,8 @@ export interface TraceCandidate {
   fused_score: number;
   rerank_score: number;
   selected: boolean;
+  /** 精排分低于置信门控阈值（最高分 × 门控比），被判为噪声丢弃 */
+  below_gate: boolean;
   preview: string;
 }
 
@@ -134,6 +136,10 @@ export interface RetrievalTrace {
   evidence_budget: number;
   evidence_tokens: number;
   candidates: TraceCandidate[];
+  /** 被置信门控过滤掉的噪声候选数 */
+  noise_filtered: number;
+  /** 本次生效的门控阈值（最高精排分 × 门控比） */
+  gate_threshold: number;
 }
 
 /** 证据冲突：多篇论文结论/指标不一致时的显式提示。 */
@@ -172,11 +178,24 @@ export interface FeedbackOut {
   created_at: string;
 }
 
+/** Bad Case 错误类型（与后端 ERROR_TYPES 一致） */
+export type ErrorType = "hallucination" | "citation" | "figure" | "metric" | "other";
+
+export const ERROR_TYPE_LABELS: Record<ErrorType, string> = {
+  hallucination: "事实性幻觉",
+  citation: "引用错误",
+  figure: "图表理解错误",
+  metric: "数值/指标错误",
+  other: "其他",
+};
+
 export interface FeedbackStats {
   total: number;
   up: number;
   down: number;
   up_rate: number;
+  /** 按错误类型归类（仅统计点踩且已标注类型的记录） */
+  by_error_type: Record<string, number>;
 }
 
 export interface FeedbackRecord {
@@ -187,6 +206,7 @@ export interface FeedbackRecord {
   answer: string;
   rating: string;
   comment: string;
+  error_type: string;
   paper_ids: string[];
   created_at: string;
 }
@@ -207,8 +227,13 @@ export interface PaperCard {
   venue: string;
   innovation: string;
   method: string;
+  backbone: string;
+  resolution: string;
+  params: string;
+  flops: string;
   dataset: string;
   metrics: string;
+  train_strategy: string;
   limitations: string;
   contributions: string[];
 }
@@ -219,6 +244,10 @@ export interface CompareResponse {
   cards: PaperCard[];
   summary: string;
   degraded: boolean;
+  /** 每个格子值的来源：原文 / 推算 / 模型生成；取值为 row_sources[维度][列名] */
+  row_sources: Record<string, Record<string, string>>;
+  /** 跨论文指标最优排名与差值说明 */
+  metric_notes: string[];
 }
 
 export interface DevLogRecord {
@@ -279,4 +308,46 @@ export interface SessionDetail extends Session {
 
 export interface ApiFailure {
   error: { code: string; message: string; details: Record<string, unknown>; request_id: string };
+}
+
+/** Prompt 版本档案（对应 GET /prompts/versions） */
+export interface PromptVersion {
+  version: string;
+  status: "current" | "archived";
+  summary: string;
+  /** 上一版暴露出的具体问题（bad case 驱动演进） */
+  problem: string;
+  changes: string[];
+  snippet: string;
+}
+
+export interface PromptVersionList {
+  current: string;
+  items: PromptVersion[];
+}
+
+/** 研读项目：一次科研任务 = 多篇论文 + 多次会话 + 批注 */
+export interface Project {
+  project_id: string;
+  name: string;
+  description: string;
+  paper_ids: string[];
+  session_ids: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectAnnotation {
+  annotation_id: string;
+  project_id: string;
+  paper_id: string;
+  target_type: "paper" | "chunk" | "figure" | "table" | "element";
+  target_id: string;
+  content: string;
+  created_at: string;
+}
+
+export interface ProjectDetail extends Project {
+  annotations: ProjectAnnotation[];
+  papers: { paper_id: string; title: string; year: string; venue: string; status: string }[];
 }

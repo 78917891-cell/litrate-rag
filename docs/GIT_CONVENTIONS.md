@@ -101,7 +101,7 @@ git status && git pull --ff-only
 cd backend && python -m pytest tests/ -q && cd ../frontend && npx tsc --noEmit
 
 # 2. 打附注标签（带说明信息，供 git show 追溯）
-git tag -a v1.0.0 -m "v1.0.0 参赛最终版：8 页答辩 PPT、评测 Recall@6 1.000、192 项单测"
+git tag -a v1.0.0 -m "v1.0.0 参赛最终版：8 页答辩 PPT、评测 Recall@6 1.000、255 项单测"
 
 # 3. 推送标签（如配置了远端）
 git push origin v1.0.0
@@ -122,7 +122,7 @@ git push origin v1.0.0
 | # | 提交 | 内容 |
 | --- | --- | --- |
 | 1 | `chore: 初始化仓库骨架与工程配置` | `.gitignore` / `LICENSE` / `scripts/` / `README.md` |
-| 2 | `feat(backend): FastAPI 三层架构、离线入库与在线检索生成管线` | `backend/` 全部源码（含 192 项单元测试与评测脚本） |
+| 2 | `feat(backend): FastAPI 三层架构、离线入库与在线检索生成管线` | `backend/` 全部源码（含 255 项单元测试与评测脚本） |
 | 3 | `feat(frontend): Next.js 研读界面（论文库/预览/对话/对比/日志）` | `frontend/` 全部源码 |
 | 4 | `docs: 参赛文档（答辩 PPT / Git 规范 / Prompt 日志 / 评测报告）` | `docs/` / `答辩PPT/` / `README.md` 更新 |
 

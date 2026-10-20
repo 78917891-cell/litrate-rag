@@ -13,6 +13,36 @@ from app.schemas.chat import Evidence, StageInfo
 
 RERANK_CANDIDATES = 40
 
+# 查询里出现的图/表/公式引用：用来触发"正文分析句 + 原图 + caption"三件套联动召回
+_ANCHOR_Q_RE = re.compile(
+    r"(?:figure|fig\.?|图)\s*(\d+[a-zA-Z]?)|"
+    r"(?:table|tab\.?|表)\s*(\d+[a-zA-Z]?)|"
+    r"(?:eq(?:uation)?|公式)\s*(\d+[a-zA-Z]?)",
+    re.I,
+)
+
+
+def _detect_anchor(query: str):
+    """从问题中识别图/表/公式编号引用，如 'Figure 3' / '表 2' / 'Eq.4'。"""
+    m = _ANCHOR_Q_RE.search(query or "")
+    if not m:
+        return None
+    if m.group(1):
+        return ("fig", m.group(1))
+    if m.group(2):
+        return ("table", m.group(2))
+    if m.group(3):
+        return ("eq", m.group(3))
+    return None
+
+
+def _anchor_surface(kind: str, number: str) -> str:
+    if kind == "fig":
+        return f"figure {number} fig {number}"
+    if kind == "table":
+        return f"table {number}"
+    return f"equation {number} formula {number}"
+
 
 @dataclass
 class RetrievalOutcome:
@@ -23,6 +53,9 @@ class RetrievalOutcome:
     expanded_query: str = ""
     # 精排后的完整候选阶梯（含未入选的尾部），供检索轨迹面板展示"为什么是这几条"
     candidates: list[Hit] = field(default_factory=list)
+    # 置信门控：精排分低于「最高分 × 门控比」的噪声候选被丢弃的数量
+    noise_filtered: int = 0
+    gate_threshold: float = 0.0
 
 
 class RetrievalService:
@@ -38,6 +71,21 @@ class RetrievalService:
 
         # 0) 中英双语查询扩展（中文用户 × 英文论文库的跨语言桥接）
         expanded, lex_hits = expand_query(query)
+
+        # 0.5) 交叉引用锚点：问题提到某张图/表/公式时，注入锚点同义词，
+        # 让"正文分析句 + 原图 + caption"三件套都能被召回（普通 RAG 常只召回 caption）
+        anchor = _detect_anchor(query)
+        if anchor:
+            kind, number = anchor
+            ak = f"{kind}{number}"
+            expanded = f"{expanded} {_anchor_surface(kind, number)}"
+            stages.append(
+                StageInfo(name="anchor_link", elapsed_ms=0,
+                          detail=f"检测到引用锚点 {kind} {number}，联动正文分析句+原图+caption")
+            )
+        else:
+            ak = ""
+
         if lex_hits:
             stages.append(
                 StageInfo(name="query_expand", elapsed_ms=0,
@@ -70,6 +118,24 @@ class RetrievalService:
         # 4) 取回分块实体（多篇库场景先按论文轮询交织，防止单篇霸榜）
         chunk_map: dict[str, Chunk] = self.c.papers.get_chunks([cid for cid, _ in fused])
         fused = _diversify_by_paper(fused, chunk_map)
+
+        # 4.5) 锚点联动：把"正文里引用了该图/表/公式的句子"与对应图/表块一起抬升，
+        # 确保当用户问"Figure 3"时，正文分析句 + 原图 + caption 三件套同时进入候选
+        if anchor:
+            boosted: list[tuple[str, float]] = []
+            for cid, score in fused:
+                chunk = chunk_map.get(cid)
+                hit = False
+                if chunk is not None:
+                    if ak in (chunk.ref_anchors or []):
+                        hit = True
+                    if anchor[0] == "fig" and chunk.figure_no == anchor[1]:
+                        hit = True
+                    if anchor[0] == "table" and chunk.table_no == anchor[1]:
+                        hit = True
+                boosted.append((cid, score + (0.25 if hit else 0.0)))
+            fused = sorted(boosted, key=lambda x: x[1], reverse=True)
+
         candidates: list[Hit] = []
         for rank, (cid, score) in enumerate(fused[:RERANK_CANDIDATES], start=1):
             chunk = chunk_map.get(cid)
@@ -93,11 +159,20 @@ class RetrievalService:
             ladder = [candidates[i] for i, _ in ranked]
             for score, hit in zip([s for _, s in ranked], ladder):
                 hit.rerank_score = score
-            hits = ladder[:k]
-        else:
-            hits = []
-        stages.append(StageInfo(name="rerank", elapsed_ms=int((time.perf_counter() - t) * 1000),
-                                detail=f"{self.c.reranker.name} → {len(hits)} evidences"))
+
+        # 5.5) 置信门控：精排分低于「最高分 × 门控比」的噪声候选直接丢弃（不送 VLM/生成），
+        # 降低普通 RAG 因无门控而把无关段落强行拼进答案的风险
+        gate = settings.EVIDENCE_CONFIDENCE_GATE
+        max_score = max((h.rerank_score for h in ladder), default=0.0)
+        gate_threshold = max_score * gate if gate > 0 else 0.0
+        ladder, noise_filtered = _apply_confidence_gate(ladder, gate_threshold)
+        hits = ladder[:k]
+        stages.append(StageInfo(
+            name="rerank",
+            elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=f"{self.c.reranker.name} → {len(hits)} evidences"
+            + (f"；门控丢弃 {noise_filtered} 条噪声候选" if noise_filtered else ""),
+        ))
 
         # 检索过程本身也留痕：没有 LLM 时，这条记录就是链路可复现的主要证据
         self.c.devlog.record(
@@ -122,6 +197,8 @@ class RetrievalService:
             expand_terms=list(lex_hits),
             expanded_query=expanded,
             candidates=ladder,
+            noise_filtered=noise_filtered,
+            gate_threshold=gate_threshold,
         )
 
     @staticmethod
@@ -169,6 +246,20 @@ def _rank_of(pairs: list[tuple[str, float]], cid: str) -> int | None:
         if c == cid:
             return i
     return None
+
+
+def _apply_confidence_gate(
+    ladder: list[Hit], gate_threshold: float
+) -> tuple[list[Hit], int]:
+    """丢弃精排分低于阈值的噪声候选；阈值=0 表示关闭门控。
+
+    门控后若全部被丢（极端情况），保留头部 1 条，避免证据完全为空导致模型无锚点。
+    """
+    if gate_threshold <= 0 or not ladder:
+        return ladder, 0
+    gated = [h for h in ladder if h.rerank_score >= gate_threshold]
+    noise_filtered = len(ladder) - len(gated)
+    return (gated or ladder[:1]), noise_filtered
 
 
 TEXT_MARKER_RE = re.compile(r"^\[(figure|table|formula)\]\s*", re.I)

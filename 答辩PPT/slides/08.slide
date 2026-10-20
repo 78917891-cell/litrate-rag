@@ -15,11 +15,11 @@
       <Box style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', flex: 1 }}>
         {[
           ['三层架构 + 依赖注入', '路由不 new 对象：服务可单测、适配器可替换（Qdrant/LLM/VLM 全可插拔）'],
-          ['192 单元测试 + 20 题评测', '所有模型调用过 devlog 留痕，Prompt/输出/模型/耗时可复现'],
+          ['255 单元测试 + 20 题评测', '所有模型调用过 devlog 留痕，Prompt/输出/模型/耗时可复现'],
           ['可降级但不伪装', '无 GPU / 无 API Key 也能完整演示，降级输出显式标注"非模型生成"'],
-          ['用户反馈闭环', '👍/👎 + 备注入库，bad case 清单反哺 Prompt 调参与评测集扩充'],
-          ['元数据自动补全 + 过滤', '入库时识别 作者/年份/venue，论文库支持按维度筛选检索'],
-          ['真实踩坑全记录', 'Qdrant 客户端 API 变更 / SQLite 事务死锁 / 重试上限，全部记录在案'],
+          ['Bad Case 分类 + Prompt 版本', '点踩必选错误类型→按类聚合复盘→版本档案记「上一版问题到本版改动」'],
+          ['版本一致性由测试保证', '接口直接读 PROMPT_VERSION 常量，杜绝文档写 v1.2 代码还是 v1.1'],
+          ['真实踩坑全记录', 'Qdrant 客户端 API 变更 / SQLite 事务死锁 / 指标正则跨逗号错配，全部记录在案'],
         ].map((s, i) => (
           <Box key={i} style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 10, background: '#F0F5FC', border: '1px solid #D6DCE5', borderRadius: 8, padding: '8px 12px' }}>
             <Box style={{ width: 28, height: 28, borderRadius: 14, background: '#1E4FA8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -32,7 +32,7 @@
           </Box>
         ))}
         <Box style={{ background: '#0E3F8C', borderRadius: 8, padding: '9px 14px' }}>
-          <Text style={{ fontSize: 13, color: '#FFFFFF', fontWeight: 'bold', lineHeight: 1.4 }}>工程底座：SQLite 元数据 + Qdrant 向量 + BM25 稀疏索引 + devlog 全链路留痕</Text>
+          <Text style={{ fontSize: 13, color: '#FFFFFF', fontWeight: 'bold', lineHeight: 1.4 }}>工程底座：SQLite 元数据 + Qdrant 向量 + BM25 稀疏索引 + devlog 留痕 + Docker Compose</Text>
         </Box>
       </Box>
     </Box>
@@ -50,7 +50,7 @@
             '公式为启发式识别，复杂排版公式可能漏检',
             '单篇最多回看 3 张图（受 token 预算约束）',
             '未配 LLM Key 时回答为证据摘录，非模型生成',
-            '中文论文版面解析效果弱于英文顶会模板',
+            '锚点仅覆盖 Fig/Table/Eq，未含章节与附录编号',
             '评测集规模 20 题，题型覆盖仍有限',
           ].map((t, i) => (
             <Box key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginBottom: 2 }}>
@@ -65,13 +65,13 @@
           <Text style={{ fontSize: 14, fontWeight: 'bold', color: '#0E3F8C', marginBottom: 4 }}>Future Work（按优先级）</Text>
           <Box style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
             {[
-              ['Agentic RAG', '证据不足时自动改写二次检索，闭环补全'],
+              ['Agentic RAG', '门控后证据仍不足时自动改写二次检索'],
               ['公式 OCR 兜底', '启发式漏检的公式走识别引擎补采'],
               ['配 Key 重跑评测', '接入真实 LLM/VLM 后全量重跑 20 题指标'],
-              ['知识图谱增强', '论文间引用关系上图，支撑领域级综述问答'],
+              ['锚点扩到章节', 'Sec.4.2 / App.A 也纳入联动召回'],
               ['Critic 轻 Agent', '生成后自校验引用一致性，进一步降幻觉'],
               ['检索监控面板', '分阶段耗时/召回质量看板，退化可感知'],
-              ['多用户隔离', '按会话维度数据隔离，为演示部署做准备'],
+              ['评测集扩到 50 题', '让题型差异具备统计显著性'],
               ['ColPali 视觉索引', '远期方向：算力允许时替换文本代理方案'],
             ].map((f, i) => (
               <Box key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>

@@ -72,6 +72,62 @@ QUERY_LEXICON: dict[str, str] = {
 }
 
 
+# 「Long Name (LN)」形式的缩写定义，例如 "Vision Transformer (ViT)"
+ACRONYM_DEF_RE = re.compile(
+    r"\b([A-Z][A-Za-z0-9\-]+(?:\s+[A-Za-z0-9\-]+){0,4})\s*\(([A-Z][A-Za-z0-9\-]{1,10})\)"
+)
+# 论文正文里出现的候选缩写 token（2~10 位字母数字，允许连字符）
+BARE_ACRONYM_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9\-]{1,9})\b")
+# 句首大写、常见英文词、会议名一律不算术语
+_STOP_ACRONYMS = {
+    "I", "A", "AN", "THE", "IN", "ON", "AT", "OF", "TO", "AND", "OR", "IF",
+    "WE", "OUR", "THIS", "THAT", "IT", "IS", "AS", "BY", "FOR", "FROM", "WITH",
+    "TABLE", "FIGURE", "EQUATION", "EQ", "FIG", "TAB", "ET", "AL", "EG", "IE",
+    "CVPR", "ICCV", "ECCV", "NIPS", "ICML", "ICLR", "AAAI", "ACM", "IEEE",
+}
+
+
+def extract_acronyms(text: str, limit: int = 40) -> list[dict[str, str]]:
+    """从论文文本里抽取术语缩写（含首次出现的全称），供术语词典面板展示。
+
+    两种来源：
+    1. 显式的「全称 (缩写)」定义 —— 最可靠，直接成对录入；
+    2. 正文里裸用的大写缩写 —— 兜底补充，只有缩写没有全称。
+
+    这是纯规则抽取、零模型调用：降级模式下同样可用，
+    也不会因为模型不可用就让术语面板变成空壳。
+    """
+    src = text or ""
+    seen: set[str] = set()
+    out: list[dict[str, str]] = []
+
+    for m in ACRONYM_DEF_RE.finditer(src):
+        abbr = m.group(2).strip()
+        full = m.group(1).strip()
+        key = abbr.lower()
+        if key in seen or abbr.upper() in _STOP_ACRONYMS:
+            continue
+        seen.add(key)
+        out.append({"term": abbr, "full": full, "source": "definition"})
+        if len(out) >= limit:
+            return out
+
+    for m in BARE_ACRONYM_RE.finditer(src):
+        abbr = m.group(1).strip()
+        key = abbr.lower()
+        if key in seen or abbr.upper() in _STOP_ACRONYMS:
+            continue
+        # 学术缩写通常含 ≥2 个大写字母：mIoU / ViT / FLOPs 都满足，
+        # 而句首大写的普通词（Method / However）不满足，天然被过滤掉。
+        if sum(1 for ch in abbr if ch.isupper()) < 2:
+            continue
+        seen.add(key)
+        out.append({"term": abbr, "full": "", "source": "usage"})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def expand_query(query: str) -> tuple[str, list[str]]:
     """返回 (扩展后的查询, 命中的词条列表)。
 
@@ -91,4 +147,4 @@ def expand_query(query: str) -> tuple[str, list[str]]:
     return expanded, hits
 
 
-__all__ = ["QUERY_LEXICON", "expand_query"]
+__all__ = ["QUERY_LEXICON", "expand_query", "extract_acronyms"]

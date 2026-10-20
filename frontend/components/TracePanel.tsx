@@ -37,6 +37,8 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
   const [open, setOpen] = useState(false);
   const total = trace.candidates.length;
   const selectedCount = trace.candidates.filter((c) => c.selected).length;
+  const noiseFiltered = trace.noise_filtered ?? 0;
+  const gateThreshold = trace.gate_threshold ?? 0;
 
   return (
     <div className="card overflow-hidden">
@@ -51,6 +53,14 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
         <span className="text-[11px] text-ink-400">
           topK {trace.top_k} · {total} 候选 → {selectedCount} 入选
         </span>
+        {noiseFiltered > 0 && (
+          <span
+            className="chip bg-rose-50 text-rose-700"
+            title={`精排分低于 ${gateThreshold.toFixed(3)} 的候选被判为噪声并丢弃`}
+          >
+            噪声过滤 {noiseFiltered}
+          </span>
+        )}
         <span className="ml-auto shrink-0 text-[11px] text-ink-400">{open ? "收起 ▲" : "展开 ▼"}</span>
       </button>
 
@@ -122,41 +132,59 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {trace.candidates.map((c, i) => (
-                    <tr
-                      key={c.chunk_id}
-                      className={c.selected ? "bg-brand-50/60" : "border-t border-ink-50"}
-                    >
-                      <td className="px-1.5 py-1 text-ink-400">{i + 1}</td>
-                      <td className="px-1.5 py-1">
-                        <span className="font-medium text-ink-700">
-                          {truncate(c.paper_title || c.paper_id, 16)}
-                        </span>
-                        <span className="ml-1 text-ink-400">p{c.page}</span>
-                        {c.figure_no ? (
-                          <span className="ml-1 text-violet-600">Fig{c.figure_no}</span>
-                        ) : null}
-                      </td>
-                      <td className="px-1.5 py-1 text-right text-ink-600">{c.dense_rank ?? "—"}</td>
-                      <td className="px-1.5 py-1 text-right text-ink-600">{c.sparse_rank ?? "—"}</td>
-                      <td className="px-1.5 py-1 text-right text-ink-600">{c.fused_score.toFixed(4)}</td>
-                      <td className="px-1.5 py-1 text-right font-medium text-ink-800">
-                        {c.rerank_score.toFixed(3)}
-                      </td>
-                      <td className="px-1.5 py-1 text-center">
-                        {c.selected ? (
-                          <span className="font-bold text-brand-600">✓</span>
+                  {trace.candidates.map((c, i) => {
+                    const gated = Boolean(c.below_gate);
+                    return (
+                      <tr
+                        key={c.chunk_id}
+                        className={[
+                          c.selected ? "bg-brand-50/60" : "border-t border-ink-50",
+                          gated ? "opacity-45" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        title={gated ? "精排分低于置信门控阈值，已作为噪声丢弃" : undefined}
+                      >
+                        <td className="px-1.5 py-1 text-ink-400">{i + 1}</td>
+                        <td className="px-1.5 py-1">
+                          <span className="font-medium text-ink-700">
+                            {truncate(c.paper_title || c.paper_id, 16)}
+                          </span>
+                          <span className="ml-1 text-ink-400">p{c.page}</span>
+                          {c.figure_no ? (
+                            <span className="ml-1 text-violet-600">Fig{c.figure_no}</span>
+                          ) : null}
+                        </td>
+                        <td className="px-1.5 py-1 text-right text-ink-600">{c.dense_rank ?? "—"}</td>
+                        <td className="px-1.5 py-1 text-right text-ink-600">{c.sparse_rank ?? "—"}</td>
+                        <td className="px-1.5 py-1 text-right text-ink-600">
+                          {c.fused_score.toFixed(4)}
+                        </td>
+                        <td className="px-1.5 py-1 text-right font-medium text-ink-800">
+                          {c.rerank_score.toFixed(3)}
+                          {gated ? (
+                            <span className="ml-1 text-[10px] font-normal text-rose-500">
+                              ✕ 门控
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="px-1.5 py-1 text-center">
+                          {c.selected ? (
+                            <span className="font-bold text-brand-600">✓</span>
                         ) : (
                           <span className="text-ink-300">—</span>
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
             <p className="mt-1 text-[10px] text-ink-400">
-              ✓ = 最终进入证据组装的块；— = 召回但被精排淘汰。排名越靠前说明该路召回越靠前。
+              ✓ = 最终进入证据组装的块；— = 召回但被精排淘汰；✕ 门控 = 精排分低于置信门控阈值
+              {gateThreshold > 0 ? `（${gateThreshold.toFixed(3)}）` : ""}
+              ，被判为噪声直接丢弃，不会送进生成。排名越靠前说明该路召回越靠前。
             </p>
           </div>
         </div>

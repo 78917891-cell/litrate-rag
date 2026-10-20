@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     RERANK_TOP_K: int = 6
     # 证据组装的总 token 预算：超了就按相关性截断，防止 VLM/LLM 上下文溢出
     EVIDENCE_TOKEN_BUDGET: int = 3200
+    # 证据置信门控：精排分低于「最高分 × 该比例」的候选直接丢弃（不送 VLM/生成），
+    # 降低噪声证据被强行生成答案的风险；设为 0 关闭门控。普通 RAG 常因无门控而召回无关段落。
+    EVIDENCE_CONFIDENCE_GATE: float = 0.10
     MAX_VLM_FIGURES: int = 3
     # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
     CACHE_ENABLED: bool = True

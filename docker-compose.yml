@@ -1,0 +1,65 @@
+# ============================================================
+# Literag 一键启动编排
+#
+# 默认只起 Qdrant（向量库），后端/前端建议本地跑以便加载本地模型：
+#   docker compose up -d
+#
+# 需要整栈一键复现（评委环境无 Python/Node 时）：
+#   docker compose --profile full up -d
+#
+# 注意：本项目默认 QDRANT_MODE=local（qdrant-client 本地文件模式），
+# 完全不需要 Docker 也能跑通。此 compose 用于希望用独立 Qdrant 服务的场景，
+# 此时需把 .env 里的 QDRANT_MODE 改为 server。
+# ============================================================
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.12.1
+    container_name: literag-qdrant
+    ports:
+      - "6333:6333" # REST
+      - "6334:6334" # gRPC
+    volumes:
+      - qdrant_data:/qdrant/storage
+    environment:
+      - QDRANT__SERVICE__GRPC_PORT=6334
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ---- 以下为整栈一键复现（可选）----
+  backend:
+    profiles: ["full"]
+    build:
+      context: ./backend
+    container_name: literag-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    profiles: ["full"]
+    build:
+      context: ./frontend
+      args:
+        # 浏览器直连前端，由前端容器内访问后端
+        NEXT_PUBLIC_API_BASE: "http://localhost:8000/api/v1"
+    container_name: literag-frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  qdrant_data:

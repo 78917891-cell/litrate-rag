@@ -78,6 +78,7 @@ class TraceCandidate(BaseModel):
     fused_score: float = 0.0
     rerank_score: float = 0.0
     selected: bool = False
+    below_gate: bool = False  # 精排分低于置信门控阈值，被噪声过滤丢弃
     preview: str = ""
 
 
@@ -93,6 +94,8 @@ class RetrievalTrace(BaseModel):
     top_k: int = 0
     evidence_budget: int = 0
     evidence_tokens: int = 0
+    noise_filtered: int = 0  # 被置信门控丢弃的噪声候选数量
+    gate_threshold: float = 0.0  # 置信门控阈值（最高分 × 门控比）
     candidates: list[TraceCandidate] = Field(default_factory=list)
 
 
@@ -128,6 +131,18 @@ class PaperCard(BaseModel):
     metrics: str = ""
     limitations: str = ""
     contributions: list[str] = Field(default_factory=list)
+    backbone: str = ""
+    params: str = ""
+    flops: str = ""
+    resolution: str = ""
+    train_strategy: str = ""
+
+
+# 统一对比维度（自动识别，顺序即表格行序）；研究生写综述可直接复用
+COMPARE_DIMENSIONS = [
+    "核心创新点", "方法要点", "骨干网络", "输入分辨率", "参数量", "FLOPs",
+    "数据集", "主要指标", "训练策略", "局限性",
+]
 
 
 class CompareRequest(BaseModel):
@@ -137,14 +152,28 @@ class CompareRequest(BaseModel):
 class CompareResponse(BaseModel):
     columns: list[str] = Field(default_factory=list)
     rows: list[dict[str, str]] = Field(default_factory=list)
+    # 每个单元格的来源标记：original=论文原文直接给出 / inferred=模型推算 / regex=正则抽取
+    row_sources: dict[str, dict[str, str]] = Field(default_factory=dict)
+    metric_notes: list[str] = Field(default_factory=list)
     cards: list[PaperCard] = Field(default_factory=list)
     summary: str = ""
     degraded: bool = False
 
 
 # ------------------------------------------------------------------ 用户反馈闭环
+# 点👎时可标注错误类型，形成"收集 bad case → 调参 → 复评"的迭代闭环
+ERROR_TYPES = ["", "hallucination", "citation", "figure", "metric", "other"]
+ERROR_TYPE_LABELS = {
+    "hallucination": "❌ 幻觉",
+    "citation": "❌ 引用错误",
+    "figure": "❌ 图表识别错误",
+    "metric": "❌ 指标提取错误",
+    "other": "其他",
+}
+
+
 class FeedbackIn(BaseModel):
-    """一次问答的用户打分：👍 / 👎 + 备注，用于 bad case 归因。"""
+    """一次问答的用户打分：👍 / 👎 + 备注 + 错误类型（👎 时可选），用于 bad case 归因。"""
 
     session_id: str = ""
     message_id: str = ""
@@ -152,6 +181,7 @@ class FeedbackIn(BaseModel):
     answer: str = ""
     rating: str = Field(..., pattern="^(up|down)$")
     comment: str = ""
+    error_type: str = Field("", pattern="^(hallucination|citation|figure|metric|other)$")
     paper_ids: list[str] = Field(default_factory=list)
 
 
@@ -166,6 +196,7 @@ class FeedbackStatsOut(BaseModel):
     up: int = 0
     down: int = 0
     up_rate: float = 0.0
+    by_error_type: dict[str, int] = Field(default_factory=dict)
 
 
 # ------------------------------------------------------------------ 会话持久化

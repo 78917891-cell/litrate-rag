@@ -10,6 +10,9 @@ const LINKS = [
   { href: "/", label: "论文库" },
   { href: "/chat", label: "精读对话" },
   { href: "/compare", label: "横向对比" },
+  { href: "/projects", label: "研读项目" },
+  { href: "/feedback", label: "Bad Case" },
+  { href: "/prompts", label: "Prompt 版本" },
   { href: "/devlog", label: "开发日志" },
 ];
 
