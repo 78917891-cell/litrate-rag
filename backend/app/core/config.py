@@ -108,8 +108,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _derive_paths(self) -> "Settings":
-        # 环境变量里留空时退回默认值
-        if not str(self.DATA_DIR).strip():
+        # 环境变量里留空时退回默认值。
+        # 注意：`DATA_DIR=`（空串）会被 pydantic 解析成 Path("")，而 Path("") == Path(".")，
+        # str() 出来是 "." 而非空串——只判空串会让数据静默落到「当前工作目录」，
+        # 在 backend/ 下直跑脚本时数据就跑到 backend/data/ 去了，与仓库根 data/ 分裂。
+        if str(self.DATA_DIR).strip() in ("", "."):
             object.__setattr__(self, "DATA_DIR", REPO_ROOT / "data")
 
         if self.RERANK_TOP_K > self.TOP_K_DENSE:
