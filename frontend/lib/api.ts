@@ -1,0 +1,217 @@
+import type {
+  Capabilities,
+  ChatResponse,
+  CompareResponse,
+  DevLogRecord,
+  Element,
+  FeedbackOut,
+  FeedbackRecord,
+  FeedbackStats,
+  Paper,
+  PaperDetail,
+  PaperFacets,
+  PaperFilters,
+  Preset,
+  Session,
+  SessionDetail,
+  UploadResult,
+} from "./types";
+
+const RAW_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000/api/v1").replace(/\/+$/, "");
+export const API_BASE = RAW_BASE;
+/** image_url 形如 /api/v1/papers/xx/assets/yy.png，需要拼上后端源地址 */
+export const API_ORIGIN = RAW_BASE.replace(/\/api\/v\d+$/, "");
+
+export function assetUrl(imageUrl: string): string {
+  if (!imageUrl) return "";
+  if (imageUrl.startsWith("http")) return imageUrl;
+  return `${API_ORIGIN}${imageUrl.startsWith("/") ? "" : "/"}${imageUrl}`;
+}
+
+export function paperUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+  requestId: string;
+
+  constructor(message: string, code: string, status: number, requestId: string) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+    this.requestId = requestId;
+  }
+}
+
+const MESSAGES: Record<string, string> = {
+  upstream_error: "模型服务调用失败，请稍后重试",
+  provider_unavailable: "模型服务未就绪（可能未配置 API Key）",
+  validation_failed: "请求参数有误",
+  bad_request: "请求无效",
+  not_found: "资源不存在",
+  conflict: "资源状态冲突",
+  payload_too_large: "文件过大",
+  rate_limited: "请求过于频繁",
+  internal_error: "服务内部错误",
+  network_error: "无法连接后端服务，请确认 FastAPI 已启动",
+};
+
+async function parseError(res: Response): Promise<never> {
+  let code = "internal_error";
+  let message = "";
+  let requestId = "";
+  let details: Record<string, unknown> = {};
+  try {
+    const body = await res.json();
+    const e = body?.error ?? {};
+    code = e.code ?? code;
+    message = e.message ?? "";
+    requestId = e.request_id ?? "";
+    details = e.details ?? {};
+  } catch {
+    /* 非 JSON 响应 */
+  }
+  const friendly = MESSAGES[code] ?? "请求失败";
+  const suffix = message ? `（${message}）` : "";
+  throw new ApiError(`${friendly}${suffix}`, code, res.status, requestId);
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, init);
+  } catch {
+    throw new ApiError(MESSAGES.network_error, "network_error", 0, "");
+  }
+  if (!res.ok) return parseError(res);
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+async function requestText(path: string): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`);
+  } catch {
+    throw new ApiError(MESSAGES.network_error, "network_error", 0, "");
+  }
+  if (!res.ok) return parseError(res);
+  return res.text();
+}
+
+async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, init);
+  } catch {
+    throw new ApiError(MESSAGES.network_error, "network_error", 0, "");
+  }
+  if (!res.ok) return parseError(res);
+  return res.blob();
+}
+
+export const api = {
+  capabilities: () => request<Capabilities>("/system/capabilities"),
+  listPapers: (filters: PaperFilters = {}) => {
+    const params = new URLSearchParams();
+    if (filters.q?.trim()) params.set("q", filters.q.trim());
+    if (filters.year?.trim()) params.set("year", filters.year.trim());
+    if (filters.venue?.trim()) params.set("venue", filters.venue.trim());
+    if (filters.author?.trim()) params.set("author", filters.author.trim());
+    const qs = params.toString();
+    return request<Paper[]>(`/papers${qs ? `?${qs}` : ""}`);
+  },
+  paperFacets: () => request<PaperFacets>("/papers/facets"),
+  getPaper: (id: string) => request<PaperDetail>(`/papers/${id}`),
+  getElements: (id: string, type?: string) =>
+    request<Element[]>(`/papers/${id}/elements${type ? `?element_type=${type}` : ""}`),
+
+  upload: async (files: File[]): Promise<UploadResult> => {
+    const form = new FormData();
+    files.forEach((f) => form.append("files", f));
+    return request<UploadResult>("/papers", { method: "POST", body: form });
+  },
+  deletePaper: (id: string) => request<void>(`/papers/${id}`, { method: "DELETE" }),
+  reingest: (id: string) => request<{ paper_id: string }>(`/papers/${id}/reingest`, { method: "POST" }),
+
+  // ---- 会话持久化 ----
+  createSession: (paper_ids: string[] = [], title = "") =>
+    request<Session>("/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paper_ids, title }),
+    }),
+  listSessions: () => request<Session[]>("/sessions"),
+  getSession: (id: string) => request<SessionDetail>(`/sessions/${id}`),
+  deleteSession: (id: string) => request<{ deleted: string }>(`/sessions/${id}`, { method: "DELETE" }),
+
+  presets: () => request<Preset[]>("/chat/presets"),
+
+  // ---- 用户反馈闭环 ----
+  submitFeedback: (payload: {
+    session_id?: string;
+    message_id?: string;
+    question: string;
+    answer: string;
+    rating: "up" | "down";
+    comment?: string;
+    paper_ids?: string[];
+  }) =>
+    request<FeedbackOut>("/chat/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  feedbackStats: () => request<FeedbackStats>("/chat/feedback/stats"),
+  feedbackBadCases: (limit = 50) =>
+    request<FeedbackRecord[]>(`/chat/feedback/bad-cases?limit=${limit}`),
+
+  bibtex: (paperId: string) => requestText(`/export/bibtex/${paperId}`),
+
+  exportDocx: (payload: { title: string; messages: { role: string; content: string }[] }) =>
+    requestBlob("/export/docx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  ask: (payload: {
+    question: string;
+    paper_ids: string[];
+    session_id?: string;
+    history: { role: "user" | "assistant"; content: string }[];
+    preset?: string;
+  }) =>
+    request<ChatResponse>("/chat/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  compare: (paper_ids: string[]) =>
+    request<CompareResponse>("/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paper_ids }),
+    }),
+
+  devlogs: (params: { kind?: string; paper_id?: string; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.kind) qs.set("kind", params.kind);
+    if (params.paper_id) qs.set("paper_id", params.paper_id);
+    if (params.limit) qs.set("limit", String(params.limit));
+    const s = qs.toString();
+    return request<{ total: number; items: DevLogRecord[] }>(`/devlogs${s ? `?${s}` : ""}`);
+  },
+  devlogStats: () => request<{ total: number; by_kind: Record<string, number> }>("/devlogs/stats"),
+  exportDevlogs: (limit = 200) =>
+    request<{ markdown: string }>(`/devlogs/export?limit=${limit}`).then((r) => r.markdown),
+};
+
+export function pdfFileUrl(paperId: string, page?: number): string {
+  const base = `${API_BASE}/papers/${paperId}/file`;
+  return page ? `${base}#page=${page}` : base;
+}

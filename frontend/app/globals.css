@@ -1,0 +1,109 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Segoe UI", sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-ink-50 text-ink-800 antialiased;
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-ink-200 bg-white shadow-card;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium
+           transition disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-brand-600 text-white hover:bg-brand-700;
+  }
+  .btn-ghost {
+    @apply btn border border-ink-200 bg-white text-ink-700 hover:bg-ink-50;
+  }
+  .btn-danger {
+    @apply btn border border-rose-200 bg-white text-rose-600 hover:bg-rose-50;
+  }
+
+  .input {
+    @apply w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-800
+           outline-none placeholder:text-ink-400 focus:border-brand-400 focus:ring-2 focus:ring-brand-100;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium;
+  }
+
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: #cbd0dc transparent;
+  }
+  .scroll-thin::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scroll-thin::-webkit-scrollbar-thumb {
+    background: #cbd0dc;
+    border-radius: 999px;
+  }
+
+  /* 论文表格渲染 */
+  .rag-table {
+    @apply w-full border-collapse text-xs;
+  }
+  .rag-table th,
+  .rag-table td {
+    @apply border border-ink-200 px-2 py-1 text-left;
+  }
+  .rag-table th {
+    @apply bg-ink-50 font-semibold text-ink-700;
+  }
+}
+
+/* Markdown 回答正文排版 */
+.answer-md h2 {
+  @apply mt-4 mb-2 text-sm font-semibold text-ink-900;
+}
+.answer-md h2:first-child {
+  @apply mt-0;
+}
+.answer-md h3 {
+  @apply mt-3 mb-1 text-sm font-semibold text-ink-800;
+}
+.answer-md ul,
+.answer-md ol {
+  @apply my-2 space-y-1.5 pl-5;
+}
+.answer-md li {
+  @apply list-disc text-sm leading-relaxed text-ink-700;
+}
+.answer-md ol li {
+  @apply list-decimal;
+}
+.answer-md p {
+  @apply my-1.5 text-sm leading-relaxed text-ink-700;
+}
+.answer-md code {
+  @apply rounded bg-ink-100 px-1 py-0.5 font-mono text-[12px] text-ink-800;
+}
+.answer-md pre {
+  @apply my-2 overflow-x-auto rounded-lg bg-ink-900 p-3 text-[12px] leading-relaxed text-ink-100;
+}
+.answer-md blockquote {
+  @apply my-2 border-l-2 border-amber-300 bg-amber-50/60 px-3 py-2 text-xs text-amber-800;
+}
+.answer-md strong {
+  @apply font-semibold text-ink-900;
+}
+.answer-md table {
+  @apply rag-table;
+}
