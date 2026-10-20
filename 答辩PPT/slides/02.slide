@@ -1,0 +1,53 @@
+<Slide style={{ width: '1280px', height: '720px', background: '#FFFFFF', fontFamily: 'sans-serif', position: 'relative' }}>
+  {/* A3 深蓝顶条 */}
+  <Box style={{ width: '100%', height: 84, background: '#1E4FA8', padding: '0 40px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+    <Text style={{ fontSize: 34, fontWeight: 'bold', color: '#FFFFFF' }}>研究背景与真实痛点</Text>
+    <Text style={{ fontSize: 17, color: '#D6E4F7' }}>四个痛点，逐一对应一个功能模块 —— 不做通用 AI 助手，只做论文研读这一件事</Text>
+  </Box>
+
+  {/* C 内容区 2×2 卡片 */}
+  <Box style={{ padding: '18px 40px', display: 'flex', flexDirection: 'column', gap: 14, height: 588 }}>
+    <Box style={{ display: 'flex', flexDirection: 'row', gap: 20, flex: 1 }}>
+      <Box style={{ flex: 1, background: '#F7F9FC', border: '1px solid #D6DCE5', borderRadius: 10, padding: '14px 22px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <Text style={{ fontSize: 23, fontWeight: 'bold', color: '#1E4FA8' }}>① 双栏 PDF 版面混乱</Text>
+        <Text style={{ fontSize: 17, color: '#4A5568', lineHeight: 1.5 }}>复制粘贴出来文本顺序是乱的，纯文本 RAG 拿到的就是错序语料，问答定位全错。</Text>
+        <Box style={{ background: '#E8EFF8', borderRadius: 8, padding: '8px 14px' }}>
+          <Text style={{ fontSize: 17, color: '#0E3F8C', lineHeight: 1.5 }}><span style={{ fontWeight: 'bold' }}>Literag：</span>MinerU 版面解析，还原章节层级、正文、图、表、公式与页码。</Text>
+        </Box>
+        <Text style={{ fontSize: 16, color: '#8B97A8', lineHeight: 1.45 }}>例：复制双栏正文会上下交错 → 解析后按阅读顺序线性重组。</Text>
+      </Box>
+      <Box style={{ flex: 1, background: '#F7F9FC', border: '1px solid #D6DCE5', borderRadius: 10, padding: '14px 22px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <Text style={{ fontSize: 23, fontWeight: 'bold', color: '#1E4FA8' }}>② 图表信息被丢掉</Text>
+        <Text style={{ fontSize: 17, color: '#4A5568', lineHeight: 1.5 }}>普通文本 RAG 把 Figure/Table/公式当噪声丢掉，而论文最值钱的结论恰恰在图里。</Text>
+        <Box style={{ background: '#E8EFF8', borderRadius: 8, padding: '8px 14px' }}>
+          <Text style={{ fontSize: 17, color: '#0E3F8C', lineHeight: 1.5 }}><span style={{ fontWeight: 'bold' }}>Literag：</span>图→VLM 图注+原图；表→HTML+摘要；公式→LaTeX+释义。</Text>
+        </Box>
+        <Text style={{ fontSize: 16, color: '#8B97A8', lineHeight: 1.45 }}>例：问 Figure 3 结论 → 同时返回原图、坐标解读与页码引用。</Text>
+      </Box>
+    </Box>
+    <Box style={{ display: 'flex', flexDirection: 'row', gap: 20, flex: 1 }}>
+      <Box style={{ flex: 1, background: '#F7F9FC', border: '1px solid #D6DCE5', borderRadius: 10, padding: '14px 22px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <Text style={{ fontSize: 23, fontWeight: 'bold', color: '#1E4FA8' }}>③ 跨文献对比繁琐</Text>
+        <Text style={{ fontSize: 17, color: '#4A5568', lineHeight: 1.5 }}>人工横向对 3 篇论文的创新点、数据集、指标，是纯体力活且极易看漏。</Text>
+        <Box style={{ background: '#E8EFF8', borderRadius: 8, padding: '8px 14px' }}>
+          <Text style={{ fontSize: 17, color: '#0E3F8C', lineHeight: 1.5 }}><span style={{ fontWeight: 'bold' }}>Literag：</span>勾选多篇 → 自动生成 创新点/方法/数据集/指标 对比表。</Text>
+        </Box>
+        <Text style={{ fontSize: 16, color: '#8B97A8', lineHeight: 1.45 }}>例：组会前 3 篇并排对比，指标直接来自原文表格，不编造。</Text>
+      </Box>
+      <Box style={{ flex: 1, background: '#F7F9FC', border: '1px solid #D6DCE5', borderRadius: 10, padding: '14px 22px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <Text style={{ fontSize: 23, fontWeight: 'bold', color: '#1E4FA8' }}>④ 无溯源不敢用</Text>
+        <Text style={{ fontSize: 17, color: '#4A5568', lineHeight: 1.5 }}>通用大模型问答不带引用、易幻觉，研究生不敢把答案直接写进组会 PPT。</Text>
+        <Box style={{ background: '#E8EFF8', borderRadius: 8, padding: '8px 14px' }}>
+          <Text style={{ fontSize: 17, color: '#0E3F8C', lineHeight: 1.5 }}><span style={{ fontWeight: 'bold' }}>Literag：</span>回答带 [E*] 引用，点击直达 PDF 对应页；证据不足明说。</Text>
+        </Box>
+        <Text style={{ fontSize: 16, color: '#8B97A8', lineHeight: 1.45 }}>例：每个结论可点开验证原文，证据缺失时明确提示未提及。</Text>
+      </Box>
+    </Box>
+  </Box>
+
+  {/* 底部结论条 */}
+  <Box style={{ position: 'absolute', bottom: 0, left: 0, width: '100%', height: 48, background: '#0E3F8C', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px' }}>
+    <Text style={{ fontSize: 18, color: '#FFFFFF', fontWeight: 'bold' }}>每个痛点都对应一个功能模块 —— 克制地做，只为把论文读得懂、读得透</Text>
+    <Text style={{ fontSize: 15, color: '#D6E4F7' }}>02 / 08</Text>
+  </Box>
+</Slide>

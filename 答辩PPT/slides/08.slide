@@ -1,0 +1,106 @@
+<Slide style={{ width: '1280px', height: '720px', background: '#FFFFFF', fontFamily: 'sans-serif', position: 'relative' }}>
+  {/* 顶条 */}
+  <Box style={{ width: '100%', height: 84, background: '#1E4FA8', padding: '0 40px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+    <Text style={{ fontSize: 34, fontWeight: 'bold', color: '#FFFFFF' }}>工程特色与展望：诚实交付，持续迭代</Text>
+    <Text style={{ fontSize: 17, color: '#D6E4F7' }}>Vibe Coding 工程规范 · 测试留痕 · 可降级不伪装</Text>
+  </Box>
+
+  {/* 双栏 */}
+  <Box style={{ padding: '18px 40px', display: 'flex', flexDirection: 'row', gap: 36, height: 566 }}>
+    {/* 左栏：工程特色 */}
+    <Box style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <Box style={{ background: '#0E3F8C', borderRadius: 8, padding: '8px 16px', marginBottom: 10 }}>
+        <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#FFFFFF' }}>Vibe Coding 工程特色</Text>
+      </Box>
+      <Box style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', flex: 1 }}>
+        {[
+          ['三层架构 + 依赖注入', '路由不 new 对象：服务可单测、适配器可替换（Qdrant/LLM/VLM 全可插拔）'],
+          ['192 单元测试 + 20 题评测', '所有模型调用过 devlog 留痕，Prompt/输出/模型/耗时可复现'],
+          ['可降级但不伪装', '无 GPU / 无 API Key 也能完整演示，降级输出显式标注"非模型生成"'],
+          ['用户反馈闭环', '👍/👎 + 备注入库，bad case 清单反哺 Prompt 调参与评测集扩充'],
+          ['元数据自动补全 + 过滤', '入库时识别 作者/年份/venue，论文库支持按维度筛选检索'],
+          ['真实踩坑全记录', 'Qdrant 客户端 API 变更 / SQLite 事务死锁 / 重试上限，全部记录在案'],
+        ].map((s, i) => (
+          <Box key={i} style={{ display: 'flex', flexDirection: 'row', alignItems: 'flex-start', gap: 10, background: '#F0F5FC', border: '1px solid #D6DCE5', borderRadius: 8, padding: '8px 12px' }}>
+            <Box style={{ width: 28, height: 28, borderRadius: 14, background: '#1E4FA8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 14 }}>{i + 1}</Text>
+            </Box>
+            <Box style={{ flex: 1 }}>
+              <Text style={{ fontSize: 15, color: '#0E3F8C', fontWeight: 'bold', lineHeight: 1.35 }}>{s[0]}</Text>
+              <Text style={{ fontSize: 12, color: '#4A5568', lineHeight: 1.45, marginTop: 1 }}>{s[1]}</Text>
+            </Box>
+          </Box>
+        ))}
+        <Box style={{ background: '#0E3F8C', borderRadius: 8, padding: '9px 14px' }}>
+          <Text style={{ fontSize: 13, color: '#FFFFFF', fontWeight: 'bold', lineHeight: 1.4 }}>工程底座：SQLite 元数据 + Qdrant 向量 + BM25 稀疏索引 + devlog 全链路留痕</Text>
+        </Box>
+      </Box>
+    </Box>
+
+    {/* 右栏：局限 + Future Work */}
+    <Box style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <Box style={{ background: '#1E4FA8', borderRadius: 8, padding: '8px 16px', marginBottom: 10 }}>
+        <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#FFFFFF' }}>局限与 Future Work</Text>
+      </Box>
+      <Box style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', flex: 1, gap: 10 }}>
+        {/* 局限 */}
+        <Box style={{ background: '#FBF6EC', border: '1px solid #E8D9BE', borderRadius: 8, padding: '10px 14px' }}>
+          <Text style={{ fontSize: 14, fontWeight: 'bold', color: '#8A6D1F', marginBottom: 4 }}>当前局限（如实说明）</Text>
+          {[
+            '公式为启发式识别，复杂排版公式可能漏检',
+            '单篇最多回看 3 张图（受 token 预算约束）',
+            '未配 LLM Key 时回答为证据摘录，非模型生成',
+            '中文论文版面解析效果弱于英文顶会模板',
+            '评测集规模 20 题，题型覆盖仍有限',
+          ].map((t, i) => (
+            <Box key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginBottom: 2 }}>
+              <Text style={{ fontSize: 11, color: '#B08A2E', lineHeight: 1.5 }}>·</Text>
+              <Text style={{ fontSize: 12, color: '#6B5A2E', lineHeight: 1.5, flex: 1 }}>{t}</Text>
+            </Box>
+          ))}
+        </Box>
+
+        {/* Future Work */}
+        <Box style={{ flex: 1, background: '#F7F9FC', border: '1px solid #D6DCE5', borderRadius: 8, padding: '10px 14px', display: 'flex', flexDirection: 'column' }}>
+          <Text style={{ fontSize: 14, fontWeight: 'bold', color: '#0E3F8C', marginBottom: 4 }}>Future Work（按优先级）</Text>
+          <Box style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            {[
+              ['Agentic RAG', '证据不足时自动改写二次检索，闭环补全'],
+              ['公式 OCR 兜底', '启发式漏检的公式走识别引擎补采'],
+              ['配 Key 重跑评测', '接入真实 LLM/VLM 后全量重跑 20 题指标'],
+              ['知识图谱增强', '论文间引用关系上图，支撑领域级综述问答'],
+              ['Critic 轻 Agent', '生成后自校验引用一致性，进一步降幻觉'],
+              ['检索监控面板', '分阶段耗时/召回质量看板，退化可感知'],
+              ['多用户隔离', '按会话维度数据隔离，为演示部署做准备'],
+              ['ColPali 视觉索引', '远期方向：算力允许时替换文本代理方案'],
+            ].map((f, i) => (
+              <Box key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
+                <Box style={{ width: 6, height: 6, borderRadius: 3, background: '#1E4FA8', marginTop: 5, flexShrink: 0 }} />
+                <Text style={{ fontSize: 12, color: '#1A2230', lineHeight: 1.45, flex: 1 }}>
+                  <Text style={{ fontWeight: 'bold' }}>{f[0]}</Text>
+                  {`：${f[1]}`}
+                </Text>
+              </Box>
+            ))}
+          </Box>
+        </Box>
+
+        {/* 收尾 */}
+        <Box style={{ background: '#0E3F8C', borderRadius: 8, padding: '10px 14px' }}>
+          <Text style={{ fontSize: 14, color: '#FFFFFF', fontWeight: 'bold', lineHeight: 1.5, textAlign: 'center' }}>
+            代码 · 测试 · 评测 · 文档全量开源
+          </Text>
+          <Text style={{ fontSize: 12, color: '#D6E4F7', lineHeight: 1.5, textAlign: 'center', marginTop: 2 }}>
+            GitHub 仓库含踩坑记录与评测脚本，欢迎复现与共建
+          </Text>
+        </Box>
+      </Box>
+    </Box>
+  </Box>
+
+  {/* 底部结论条 */}
+  <Box style={{ position: 'absolute', bottom: 0, left: 0, width: '100%', height: 48, background: '#0E3F8C', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px' }}>
+    <Text style={{ fontSize: 18, color: '#FFFFFF', fontWeight: 'bold' }}>愿景：从读得懂一篇论文，到读得懂一个领域</Text>
+    <Text style={{ fontSize: 15, color: '#D6E4F7' }}>08 / 08</Text>
+  </Box>
+</Slide>

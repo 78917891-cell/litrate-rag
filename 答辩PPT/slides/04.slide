@@ -1,0 +1,65 @@
+<Slide style={{ width: '1280px', height: '720px', background: '#FFFFFF', fontFamily: 'sans-serif', position: 'relative' }}>
+  {/* 顶条 */}
+  <Box style={{ width: '100%', height: 84, background: '#1E4FA8', padding: '0 40px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+    <Text style={{ fontSize: 34, fontWeight: 'bold', color: '#FFFFFF' }}>检索链路详解：双路召回 → 融合 → 精排 → 引用</Text>
+    <Text style={{ fontSize: 17, color: '#D6E4F7' }}>工程上最硬的一块：让"问得准、答得有出处"而不是把问题丢给大模型</Text>
+  </Box>
+
+  {/* C 内容区 */}
+  <Box style={{ padding: '20px 40px', height: 566, display: 'flex', flexDirection: 'column', gap: 18 }}>
+    {/* 水平流程 0→6 */}
+    <Box style={{ display: 'flex', flexDirection: 'row', alignItems: 'stretch', gap: 4, height: 300 }}>
+      {[
+        ['0','中英双语查询扩展',['中文提问 × 英文论文库','跨语言桥接补向量短板','词条命中记入阶段详情']],
+        ['1','双路召回',['稠密向量 BGE-M3','+ BM25 精确串兜底','术语/图号/指标不漏']],
+        ['2','RRF 融合',['k=60 加权融合','两路结果归一排序','兼顾召回与覆盖']],
+        ['3','多篇均衡',['按论文轮询交织','防内容相近霸榜','跨论文对比关键']],
+        ['4','Reranker 精排',['BGE-Reranker-v2','语义重排取 Top-6','证据相关性再校准']],
+        ['5','证据组装',['父块上溯补上下文','VLM 读原图校验','token 预算控长度']],
+        ['6','强制引用生成',['结论带 [E*] 引用','区分原文与推断','证据不足明说']],
+      ].map((s, i) => (
+        <Box key={i} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center' }}>
+          <Box style={{ flex: 1, height: '100%', background: i === 6 ? '#0E3F8C' : '#F0F5FC', border: i === 6 ? 'none' : '1px solid #D6DCE5', borderRadius: 10, padding: '16px 14px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <Box style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Box style={{ width: 36, height: 36, borderRadius: 18, background: i === 6 ? '#3D7BD9' : '#1E4FA8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 17 }}>{s[0]}</Text>
+              </Box>
+              <Text style={{ fontSize: 15, fontWeight: 'bold', color: i === 6 ? '#FFFFFF' : '#0E3F8C', lineHeight: 1.3 }}>{s[1]}</Text>
+            </Box>
+            <Box style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', flex: 1 }}>
+              {s[2].map((b, j) => (
+                <Text key={j} style={{ fontSize: 13.5, color: i === 6 ? '#D6E4F7' : '#4A5568', lineHeight: 1.45 }}>· {b}</Text>
+              ))}
+            </Box>
+          </Box>
+          {i < 6 && <Box style={{ width: 26, background: '#E8EFF8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Text style={{ fontSize: 22, color: '#3D7BD9' }}>→</Text></Box>}
+        </Box>
+      ))}
+    </Box>
+
+    {/* 设计要点 三连 */}
+    <Box style={{ display: 'flex', flexDirection: 'row', gap: 16, flex: 1 }}>
+      {[
+        ['稠密补不了术语 / 图号 / 指标','→ 用 BM25 精确串兜底，弥补向量短板'],
+        ['RRF + CrossEncoder 精排','→ 融合保召回、精排保排序，结果稳'],
+        ['token 预算截断','→ 超长证据按相关性截，上下文不撑爆'],
+      ].map((d, i) => (
+        <Box key={i} style={{ flex: 1, background: '#E8EFF8', borderRadius: 8, padding: '14px 18px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 6 }}>
+          <Text style={{ fontSize: 17, fontWeight: 'bold', color: '#1E4FA8', lineHeight: 1.4 }}>{d[0]}</Text>
+          <Text style={{ fontSize: 15, color: '#4A5568', lineHeight: 1.5 }}>{d[1]}</Text>
+        </Box>
+      ))}
+    </Box>
+
+    {/* 一句话结论 */}
+    <Box style={{ background: '#F7F9FC', borderLeft: '4px solid #1E4FA8', borderRadius: 6, padding: '12px 18px' }}>
+      <Text style={{ fontSize: 17, color: '#1A2230', lineHeight: 1.5 }}>整条链路与"论文级 RAG"一致：检索负责找得到、精排负责排得准、生成负责说得出处——每个结论都可点 [E*] 跳转原文。</Text>
+    </Box>
+  </Box>
+
+  {/* 底部结论条 */}
+  <Box style={{ position: 'absolute', bottom: 0, left: 0, width: '100%', height: 48, background: '#0E3F8C', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px' }}>
+    <Text style={{ fontSize: 18, color: '#FFFFFF', fontWeight: 'bold' }}>查询改写 → 召回 → 融合 → 精排 → 读图 → 生成，流程全透明，可在证据面板逐段查看</Text>
+    <Text style={{ fontSize: 15, color: '#D6E4F7' }}>04 / 08</Text>
+  </Box>
+</Slide>

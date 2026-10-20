@@ -1,0 +1,92 @@
+<Slide style={{ width: '1280px', height: '720px', background: '#FFFFFF', fontFamily: 'sans-serif', position: 'relative' }}>
+  {/* 顶条 */}
+  <Box style={{ width: '100%', height: 84, background: '#1E4FA8', padding: '0 40px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+    <Text style={{ fontSize: 34, fontWeight: 'bold', color: '#FFFFFF' }}>评测驱动：用数据把 Demo 变成工程</Text>
+    <Text style={{ fontSize: 17, color: '#D6E4F7' }}>自建 20 题评测集（普通/图表/公式/跨论文四类），改进前后同题对比</Text>
+  </Box>
+
+  <Box style={{ padding: '18px 40px', height: 588, display: 'flex', flexDirection: 'column', gap: 14 }}>
+    {/* KPI 三联 */}
+    <Box style={{ display: 'flex', flexDirection: 'row', gap: 14, height: 118 }}>
+      {[
+        ['Recall@6', '0.775 → 1.000', '+29.0%', '检索命中率：Top6 覆盖标准证据'],
+        ['nDCG@6', '0.638 → 0.888', '+39.3%', '排序质量：相关证据排得更靠前'],
+        ['引用准确率', '1.000', '20/20 题', '每条引用都真实对应证据块，无幻觉引用'],
+      ].map((k, i) => (
+        <Box key={i} style={{ flex: 1, background: '#F7F9FC', border: '1px solid #D6DCE5', borderRadius: 10, padding: '12px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+          <Box style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ fontSize: 15, fontWeight: 'bold', color: '#0E3F8C' }}>{k[0]}</Text>
+            <Box style={{ background: '#0E3F8C', borderRadius: 10, padding: '2px 8px' }}>
+              <Text style={{ fontSize: 12, fontWeight: 'bold', color: '#FFFFFF' }}>{k[2]}</Text>
+            </Box>
+          </Box>
+          <Text style={{ fontSize: 26, fontWeight: 'bold', color: '#1A2230' }}>{k[1]}</Text>
+          <Text style={{ fontSize: 12, color: '#4A5568', lineHeight: 1.4 }}>{k[3]}</Text>
+        </Box>
+      ))}
+    </Box>
+
+    {/* 分题型 + 缺陷清单 */}
+    <Box style={{ display: 'flex', flexDirection: 'row', gap: 14, flex: 1 }}>
+      {/* 左：分题型 Recall@6 */}
+      <Box style={{ flex: 1.15, background: '#FFFFFF', border: '1px solid #D6DCE5', borderRadius: 10, padding: '14px 16px', display: 'flex', flexDirection: 'column' }}>
+        <Text style={{ fontSize: 15, fontWeight: 'bold', color: '#0E3F8C', marginBottom: 4 }}>分题型 Recall@6：改进后四类全部 1.000</Text>
+        <Box style={{ flexDirection: 'row', gap: 8, marginBottom: 6 }}>
+          <Text style={{ fontSize: 11, color: '#8A94A6', width: 72 }}>题型</Text>
+          <Text style={{ fontSize: 11, color: '#8A94A6', width: 130 }}>Naive RAG</Text>
+          <Text style={{ fontSize: 11, color: '#8A94A6', width: 130 }}>改进版</Text>
+        </Box>
+        {[
+          ['普通问答', 1.00, 1.00],
+          ['图表问答', 0.80, 1.00],
+          ['公式问答', 0.80, 1.00],
+          ['跨论文对比', 0.50, 1.00],
+        ].map((r, i) => (
+          <Box key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <Text style={{ fontSize: 12, color: '#1A2230', width: 72 }}>{r[0]}</Text>
+            <Box style={{ width: 130, height: 10, borderRadius: 5, background: '#EDF1F7' }}>
+              <Box style={{ width: `${(r[1] as number) * 100}%`, height: 10, borderRadius: 5, background: '#A9B8CC' }} />
+            </Box>
+            <Text style={{ fontSize: 11, color: '#8A94A6', width: 34 }}>{(r[1] as number).toFixed(2)}</Text>
+            <Box style={{ width: 130, height: 10, borderRadius: 5, background: '#EDF1F7' }}>
+              <Box style={{ width: `${(r[2] as number) * 100}%`, height: 10, borderRadius: 5, background: '#1E4FA8' }} />
+            </Box>
+            <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#1E4FA8', width: 34 }}>{(r[2] as number).toFixed(2)}</Text>
+          </Box>
+        ))}
+        <Box style={{ flex: 1 }} />
+        <Text style={{ fontSize: 11, color: '#8A94A6' }}>Faithfulness 0.801 · 数值保真率 0.908 · 20 题全部带正确引用</Text>
+      </Box>
+
+      {/* 右：三个真缺陷 */}
+      <Box style={{ flex: 1, background: '#FFFFFF', border: '1px solid #D6DCE5', borderRadius: 10, padding: '14px 16px', display: 'flex', flexDirection: 'column' }}>
+        <Text style={{ fontSize: 15, fontWeight: 'bold', color: '#0E3F8C', marginBottom: 8 }}>评测抓到的三个真缺陷（已修复）</Text>
+        <Box style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+          {[
+            ['公式块检索不可达', '公式以 LaTeX 存储，字符级检索完全 miss', '建符号词典 + LaTeX 文本入索引'],
+            ['多篇论文霸榜', '单篇相关块占满 Top6，跨论文问题丢证据', '融合后按论文轮询均衡配额'],
+            ['中英查询鸿沟', '中文提问命中不了英文正文', '查询侧中英双语扩展桥接'],
+          ].map((d, i) => (
+            <Box key={i} style={{ paddingBottom: 10, borderBottom: i < 2 ? '1px solid #EDF1F7' : 'none' }}>
+              <Box style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Box style={{ width: 18, height: 18, borderRadius: 9, background: '#0E3F8C', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#FFFFFF' }}>{i + 1}</Text>
+                </Box>
+                <Text style={{ fontSize: 13, fontWeight: 'bold', color: '#1A2230' }}>{d[0]}</Text>
+              </Box>
+              <Text style={{ fontSize: 11, color: '#4A5568', lineHeight: 1.45, marginTop: 3 }}>现象：{d[1]}</Text>
+              <Text style={{ fontSize: 11, color: '#1E4FA8', lineHeight: 1.45, marginTop: 1 }}>修复：{d[2]}</Text>
+            </Box>
+          ))}
+        </Box>
+        <Text style={{ fontSize: 11, color: '#8A94A6', marginTop: 8 }}>评测脚本与报告开源可复现：scripts/evaluate.py → docs/EVAL_REPORT.md</Text>
+      </Box>
+    </Box>
+  </Box>
+
+  {/* 底部结论条 */}
+  <Box style={{ position: 'absolute', bottom: 0, left: 0, width: '100%', height: 48, background: '#0E3F8C', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px' }}>
+    <Text style={{ fontSize: 18, color: '#FFFFFF', fontWeight: 'bold' }}>结论：Recall@6 0.775→1.000，跨论文对比从 0.500 拉到 1.000</Text>
+    <Text style={{ fontSize: 15, color: '#D6E4F7' }}>07 / 08</Text>
+  </Box>
+</Slide>

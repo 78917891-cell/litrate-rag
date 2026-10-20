@@ -1,0 +1,45 @@
+<Slide style={{ width: '1280px', height: '720px', background: '#FFFFFF', fontFamily: 'sans-serif', position: 'relative' }}>
+  {/* 顶条 */}
+  <Box style={{ width: '100%', height: 84, background: '#1E4FA8', padding: '0 40px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+    <Text style={{ fontSize: 34, fontWeight: 'bold', color: '#FFFFFF' }}>核心创新点：专为论文研读设计的八项能力</Text>
+    <Text style={{ fontSize: 17, color: '#D6E4F7' }}>不是通用 RAG 套壳，全流程针对论文版面与图表场景</Text>
+  </Box>
+
+  {/* 2×4 矩阵 */}
+  <Box style={{ padding: '18px 40px', height: 588, display: 'flex', flexDirection: 'column', gap: 14 }}>
+    {[
+      [['1','轻量多模态方案','插图先 VLM 转图注入索引，问答时原图回 VLM 校验，','放弃 ColPali 重型视觉索引，省显存不丢图理解','多模态理解'],
+       ['2','层级化分块 + 父块上溯','按章节语义切子块而非固定字符硬切，','命中子块后可向上扩展父块，解决"答非所问"','分块策略'],
+       ['3','双路召回 + 意图路由','稠密+BM25+RRF+精排四层保排序，精确串有兜底，','意图三档路由：跨论文对比自动拆子查询、扩 topK','检索增强'],
+       ['4','端到端引用溯源','每条结论带 [E*] 标签，点击直达 PDF 对应页，','检索轨迹全链路可视：候选排名/融合/精排分一目了然','可信溯源']],
+      [['5','防幻觉 + 冲突提示','结论/细节/推断/不足四段隔离，证据不足必须明说，','多篇论文指标或立场冲突时显式 ⚠️，不静默融合','可信生成'],
+       ['6','评测驱动改进','自建 20 题集抓 3 个真缺陷并修复，','Recall@6 0.775→1.000（+29%），nDCG@6 +39%','评测工程'],
+       ['7','双语扩展 + 公式词典','面向中文读英文论文，查询侧双语桥接、','索引侧把希腊字母翻成可检索词，公式块不再盲区','跨语言'],
+       ['8','全链路留痕 + 可降级','每次模型调用 Prompt/输出/模型/耗时统一落盘，','降级输出显式标注"非模型生成"，不冒充','工程规范']],
+    ].map((row, ri) => (
+      <Box key={ri} style={{ display: 'flex', flexDirection: 'row', gap: 14, flex: 1 }}>
+        {row.map((c, ci) => (
+          <Box key={ci} style={{ flex: 1, background: '#F7F9FC', border: '1px solid #D6DCE5', borderRadius: 10, padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <Box style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Box style={{ width: 32, height: 32, borderRadius: 16, background: '#1E4FA8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 16 }}>{c[0]}</Text>
+              </Box>
+              <Text style={{ fontSize: 17, fontWeight: 'bold', color: '#0E3F8C', lineHeight: 1.3 }}>{c[1]}</Text>
+            </Box>
+            <Text style={{ fontSize: 14, color: '#4A5568', lineHeight: 1.5 }}>{c[2]}</Text>
+            <Text style={{ fontSize: 14, color: '#1A2230', fontWeight: 'bold', lineHeight: 1.5 }}>{c[3]}</Text>
+            <Box style={{ alignSelf: 'flex-start', background: '#E4EDFA', borderRadius: 10, padding: '2px 10px' }}>
+              <Text style={{ fontSize: 11, color: '#1E4FA8', fontWeight: 'bold' }}>{c[4]}</Text>
+            </Box>
+          </Box>
+        ))}
+      </Box>
+    ))}
+  </Box>
+
+  {/* 底部结论条 */}
+  <Box style={{ position: 'absolute', bottom: 0, left: 0, width: '100%', height: 48, background: '#0E3F8C', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px' }}>
+    <Text style={{ fontSize: 18, color: '#FFFFFF', fontWeight: 'bold' }}>八项能力围绕同一目标：让图/表/公式与正文一样被读懂、被引用、可跳转</Text>
+    <Text style={{ fontSize: 15, color: '#D6E4F7' }}>05 / 08</Text>
+  </Box>
+</Slide>

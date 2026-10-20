@@ -1,0 +1,50 @@
+<Slide style={{ width: '1280px', height: '720px', background: '#FFFFFF', fontFamily: 'sans-serif', position: 'relative' }}>
+  {/* 顶条 */}
+  <Box style={{ width: '100%', height: 84, background: '#1E4FA8', padding: '0 40px', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+    <Text style={{ fontSize: 34, fontWeight: 'bold', color: '#FFFFFF' }}>系统整体架构：离线入库 + 在线检索生成</Text>
+    <Text style={{ fontSize: 17, color: '#D6E4F7' }}>文本代理 + VLM 读图，放弃 ColPali 重型视觉索引</Text>
+  </Box>
+
+  {/* C 双栏 */}
+  <Box style={{ padding: '18px 40px', display: 'flex', flexDirection: 'row', gap: 36, height: 566 }}>
+    {/* 左栏：离线入库 */}
+    <Box style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <Box style={{ background: '#0E3F8C', borderRadius: 8, padding: '8px 16px', marginBottom: 12 }}>
+        <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#FFFFFF' }}>离线入库 · Ingestion</Text>
+      </Box>
+      <Box style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', flex: 1 }}>
+        {[['1','PDF 上传（批量导入 / 状态轮询 / 内容去重）'],['2','版面解析 MinerU / PyMuPDF 还原层级'],['3','图 / 表 / 公式 三类分离并保留页码'],['4','图 → VLM 结构化图注 + 原图'],['5','层级化分块（子块 + 父块上下文）'],['6','BGE-M3 向量化 + 同步 BM25 索引'],['落盘：SQLite 元数据 + Qdrant 向量 + BM25']].map((s, i) => (
+          <Box key={i} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12, background: i === 6 ? '#0E3F8C' : '#F0F5FC', border: i === 6 ? 'none' : '1px solid #D6DCE5', borderRadius: 8, padding: '10px 14px' }}>
+            {i < 6 && <Box style={{ width: 32, height: 32, borderRadius: 16, background: '#1E4FA8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 16 }}>{s[0]}</Text>
+            </Box>}
+            <Text style={{ fontSize: 16, color: i === 6 ? '#FFFFFF' : '#1A2230', fontWeight: i === 6 ? 'bold' : 'normal', lineHeight: 1.4 }}>{s[1]}</Text>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+
+    {/* 右栏：在线检索生成 */}
+    <Box style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <Box style={{ background: '#1E4FA8', borderRadius: 8, padding: '8px 16px', marginBottom: 12 }}>
+        <Text style={{ fontSize: 20, fontWeight: 'bold', color: '#FFFFFF' }}>在线检索生成 · Retrieval + Generation</Text>
+      </Box>
+      <Box style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', flex: 1 }}>
+        {[['1','用户提问（多轮 / 指代消解）'],['2','中英双语查询扩展（跨语言桥接）'],['3','双路召回：稠密向量 + BM25'],['4','RRF 融合（k=60）'],['5','多篇均衡：按论文轮询交织'],['6','BGE-Reranker 精排 Top-6'],['7','证据组装 + 强制引用生成'],['前端：引用跳转 / 证据面板 / 开发日志页']].map((s, i) => (
+          <Box key={i} style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12, background: i >= 7 ? '#1E4FA8' : '#F0F5FC', border: i >= 7 ? 'none' : '1px solid #D6DCE5', borderRadius: 8, padding: '9px 14px' }}>
+            {i < 7 && <Box style={{ width: 32, height: 32, borderRadius: 16, background: '#3D7BD9', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Text style={{ color: '#FFFFFF', fontWeight: 'bold', fontSize: 16 }}>{s[0]}</Text>
+            </Box>}
+            <Text style={{ fontSize: 16, color: i >= 7 ? '#FFFFFF' : '#1A2230', fontWeight: i >= 7 ? 'bold' : 'normal', lineHeight: 1.4 }}>{s[1]}</Text>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  </Box>
+
+  {/* 底部结论条 */}
+  <Box style={{ position: 'absolute', bottom: 0, left: 0, width: '100%', height: 48, background: '#0E3F8C', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 40px' }}>
+    <Text style={{ fontSize: 18, color: '#FFFFFF', fontWeight: 'bold' }}>插图先被 VLM 转图注入索引、问答时原图送回 VLM 校验 —— 省显存、保住"图表能读懂"</Text>
+    <Text style={{ fontSize: 15, color: '#D6E4F7' }}>03 / 08</Text>
+  </Box>
+</Slide>

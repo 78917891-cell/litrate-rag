@@ -1,0 +1,48 @@
+<Slide style={{ width: '1280px', height: '720px', background: '#FFFFFF', position: 'relative', fontFamily: 'sans-serif' }}>
+  {/* 顶部深蓝细条 */}
+  <Box style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: 10, background: '#1E4FA8' }} />
+  {/* 左侧藏蓝竖带 */}
+  <Box style={{ position: 'absolute', top: 0, left: 0, width: 16, height: '100%', background: '#0E3F8C' }} />
+
+  {/* 主内容 */}
+  <Box style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', padding: '96px 100px 80px 120px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 22 }}>
+    {/* 赛道标签 */}
+    <Box style={{ alignSelf: 'flex-start', padding: '8px 18px', background: '#E8EFF8', borderRadius: 20 }}>
+      <Text style={{ fontSize: 18, color: '#1E4FA8', fontWeight: 'bold' }}>Vibe Coding 挑战赛 · 参赛作品</Text>
+    </Box>
+
+    {/* 中文主标 */}
+    <Text style={{ fontSize: 64, fontWeight: 'bold', color: '#1E4FA8', lineHeight: 1.15 }}>
+      Literag · 学术文献多模态 RAG 研读助手
+    </Text>
+
+    {/* 英文长 title（论文式 serif） */}
+    <Text style={{ fontSize: 30, color: '#4A5568', fontFamily: 'serif', lineHeight: 1.4 }}>
+      A Lightweight Multimodal RAG Assistant for Graduate-level Paper Reading
+    </Text>
+
+    {/* 副标 */}
+    <Text style={{ fontSize: 24, color: '#1A2230', marginTop: 4 }}>
+      面向研究生精读外文顶会论文：版面解析 + VLM 视觉理解 + 混合检索 + 引用溯源，所有回答可跳回 PDF 原页。
+    </Text>
+
+    {/* 分隔线 */}
+    <Box style={{ width: 520, height: 2, background: '#D6DCE5', marginTop: 8 }} />
+
+    {/* 信息行 */}
+    <Box style={{ flexDirection: 'row', gap: 48, marginTop: 10 }}>
+      <Box style={{ flexDirection: 'column', gap: 4 }}>
+        <Text style={{ fontSize: 15, color: '#8B97A8' }}>参赛赛道</Text>
+        <Text style={{ fontSize: 20, color: '#1A2230', fontWeight: 'bold' }}>AI 应用 / 多模态 RAG</Text>
+      </Box>
+      <Box style={{ flexDirection: 'column', gap: 4 }}>
+        <Text style={{ fontSize: 15, color: '#8B97A8' }}>汇报人</Text>
+        <Text style={{ fontSize: 20, color: '#1A2230', fontWeight: 'bold' }}>Literag 团队</Text>
+      </Box>
+      <Box style={{ flexDirection: 'column', gap: 4 }}>
+        <Text style={{ fontSize: 15, color: '#8B97A8' }}>日期</Text>
+        <Text style={{ fontSize: 20, color: '#1A2230', fontWeight: 'bold' }}>2026.10</Text>
+      </Box>
+    </Box>
+  </Box>
+</Slide>
