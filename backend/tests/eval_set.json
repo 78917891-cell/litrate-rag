@@ -1,0 +1,203 @@
+{
+  "meta": {
+    "name": "Literag 自建评测集 v1",
+    "version": "1.0",
+    "created": "2026-10-19",
+    "size": 20,
+    "categories": {
+      "general": "普通问答（方法动机、贡献、模块设计）",
+      "figure": "图表问答（Figure/Table 内容与数值）",
+      "formula": "公式问答（损失函数与符号释义）",
+      "cross_paper": "跨论文对比（多篇证据覆盖）"
+    },
+    "notes": "expected 为期望证据定位器：paper_hint 按论文标题子串解析；keywords 全部命中才算该定位器被召回（大小写不敏感）。题目基于本地样本论文构造，数值答案以原文为准。"
+  },
+  "questions": [
+    {
+      "id": "G1",
+      "category": "general",
+      "question": "这篇论文要解决 dense prediction 任务的什么矛盾？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "text", "page": 1, "keywords": ["high-resolution", "receptive"]}
+      ]
+    },
+    {
+      "id": "G2",
+      "category": "general",
+      "question": "论文的核心创新点是什么？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "text", "page": 1, "keywords": ["contributions", "scale-aware adapter"]}
+      ]
+    },
+    {
+      "id": "G3",
+      "category": "general",
+      "question": "adapter 是如何把特征图投影到低维空间的？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "text", "page": 2, "keywords": ["low-dimensional", "depth-wise"]}
+      ]
+    },
+    {
+      "id": "G4",
+      "category": "general",
+      "question": "cross-attention 模块在方法中起什么作用？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "text", "page": 2, "keywords": ["cross-attention", "broadcast"]}
+      ]
+    },
+    {
+      "id": "G5",
+      "category": "general",
+      "question": "为什么论文强调 frozen backbone？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "text", "page": 4, "keywords": ["frozen backbone", "parameter-efficient"]}
+      ]
+    },
+    {
+      "id": "F1",
+      "category": "figure",
+      "question": "Figure 1 比较了哪些方法在什么数据集上的表现？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "figure", "page": 3, "figure_no": "1", "keywords": ["ADE20K", "mIoU"]}
+      ]
+    },
+    {
+      "id": "F2",
+      "category": "figure",
+      "question": "Figure 2 的横纵坐标分别是什么？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "figure", "page": 4, "figure_no": "2", "keywords": ["Mask AP", "parameters"]}
+      ]
+    },
+    {
+      "id": "F3",
+      "category": "figure",
+      "question": "主表中 Baseline 与 MSVA 的参数量和 mIoU 分别是多少？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "table", "page": 3, "keywords": ["Baseline", "MSVA", "Params"]}
+      ]
+    },
+    {
+      "id": "F4",
+      "category": "figure",
+      "question": "消融实验中完整模型 Variant C 相比 Variant A 提升了多少 mIoU？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "table", "page": 3, "keywords": ["Variant", "Scale tokens"]}
+      ]
+    },
+    {
+      "id": "F5",
+      "category": "figure",
+      "question": "哪张图展示了精度与可训练参数量之间的权衡？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "figure", "page": 4, "figure_no": "2", "keywords": ["trainable", "parameters"]}
+      ]
+    },
+    {
+      "id": "M1",
+      "category": "formula",
+      "question": "论文使用的损失函数公式是什么？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "formula", "page": 2, "keywords": ["λ_i", "Ω"]}
+      ]
+    },
+    {
+      "id": "M2",
+      "category": "formula",
+      "question": "公式中的 λ_i 表示什么？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "formula", "page": 2, "keywords": ["λ_i"]},
+        {"element_type": "text", "page": 2, "keywords": ["λ_i", "weights"]}
+      ]
+    },
+    {
+      "id": "M3",
+      "category": "formula",
+      "question": "公式中的 φ 指的是什么？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "text", "page": 2, "keywords": ["φ", "frozen backbone"]}
+      ]
+    },
+    {
+      "id": "M4",
+      "category": "formula",
+      "question": "公式中的 Ω 是什么正则项？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "text", "page": 2, "keywords": ["Ω", "sparsity"]}
+      ]
+    },
+    {
+      "id": "M5",
+      "category": "formula",
+      "question": "损失函数由哪几个部分组成？",
+      "paper_hint": "Multi-Scale",
+      "expected": [
+        {"element_type": "formula", "page": 2, "keywords": ["Σ", "α"]}
+      ]
+    },
+    {
+      "id": "X1",
+      "category": "cross_paper",
+      "question": "两篇论文各自的核心贡献是什么？",
+      "paper_hint": null,
+      "expected": [
+        {"element_type": "text", "page": 1, "paper_hint": "Multi-Scale", "keywords": ["contributions"]},
+        {"element_type": "text", "page": 1, "paper_hint": "Token Merging", "keywords": ["contributions"]}
+      ]
+    },
+    {
+      "id": "X2",
+      "category": "cross_paper",
+      "question": "两篇论文都使用了什么损失函数？",
+      "paper_hint": null,
+      "expected": [
+        {"element_type": "formula", "page": 2, "paper_hint": "Multi-Scale", "keywords": ["Ω"]},
+        {"element_type": "formula", "page": 2, "paper_hint": "Token Merging", "keywords": ["Ω"]}
+      ]
+    },
+    {
+      "id": "X3",
+      "category": "cross_paper",
+      "question": "对比两篇论文实验表中的主干网络与主要指标",
+      "paper_hint": null,
+      "expected": [
+        {"element_type": "table", "page": 3, "paper_hint": "Multi-Scale", "keywords": ["Backbone"]},
+        {"element_type": "table", "page": 3, "paper_hint": "Token Merging", "keywords": ["Backbone"]}
+      ]
+    },
+    {
+      "id": "X4",
+      "category": "cross_paper",
+      "question": "两篇论文的 Figure 1 分别展示了什么数据集上的对比？",
+      "paper_hint": null,
+      "expected": [
+        {"element_type": "figure", "page": 3, "figure_no": "1", "paper_hint": "Multi-Scale", "keywords": ["ADE20K"]},
+        {"element_type": "figure", "page": 3, "figure_no": "1", "paper_hint": "Token Merging", "keywords": ["ADE20K"]}
+      ]
+    },
+    {
+      "id": "X5",
+      "category": "cross_paper",
+      "question": "两篇论文的方法部分有什么共同的模块设计？",
+      "paper_hint": null,
+      "expected": [
+        {"element_type": "text", "page": 2, "paper_hint": "Multi-Scale", "keywords": ["cross-attention"]},
+        {"element_type": "text", "page": 2, "paper_hint": "Token Merging", "keywords": ["cross-attention"]}
+      ]
+    }
+  ]
+}

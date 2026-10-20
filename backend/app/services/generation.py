@@ -1,0 +1,542 @@
+"""在线生成：查询改写 → 证据组装 → 图送 VLM → 带引用生成。
+
+所有对外输出都带引用溯源，证据不足时明确说"证据中未提及"，不编造。
+"""
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field
+
+from app.core.logging import get_logger
+from app.domain.entities import Element, ElementType
+from app.pipelines.chunking import estimate_tokens
+from app.pipelines.conflict import detect_conflicts, format_conflict_hint
+from app.pipelines.prompts import (
+    PROMPT_VERSION,
+    build_answer_messages,
+    build_rewrite_messages,
+    build_vlm_figure_messages,
+    get_preset,
+)
+from app.pipelines.query_plan import (
+    adaptive_evidence_budget,
+    adaptive_top_k,
+    classify_intent,
+    plan_sub_queries,
+)
+from app.schemas.chat import (
+    ChatRequest,
+    ChatResponse,
+    Citation,
+    Evidence,
+    RetrievalTrace,
+    StageInfo,
+    TraceCandidate,
+)
+from app.services.container import Container, asset_path
+from app.services.retrieval import RetrievalService, to_evidence
+
+logger = get_logger(__name__)
+
+REF_RE = re.compile(r"\[E(\d+)\]")
+MAX_PARENT_CONTEXT = 900
+MAX_VLM_FIGURES = 3
+MAX_TABLE_HTML = 2500
+
+
+@dataclass
+class Prepared:
+    question: str
+    rewritten: str
+    evidences: list[Evidence] = field(default_factory=list)
+    blocks: list[str] = field(default_factory=list)
+    stages: list[StageInfo] = field(default_factory=list)
+    messages: list = field(default_factory=list)
+    trace: RetrievalTrace | None = None
+    conflicts: list[dict] = field(default_factory=list)
+
+
+class GenerationService:
+    def __init__(self, container: Container) -> None:
+        self.c = container
+        self.retrieval = RetrievalService(container)
+        self._element_cache: dict[str, dict[str, Element]] = {}
+
+    # ------------------------------------------------------------------ 准备
+    async def _prepare(self, req: ChatRequest) -> Prepared:
+        stages: list[StageInfo] = []
+
+        # 0) 查询意图识别 → 决定召回深度与证据 token 预算（自适应检索，非固定参数）
+        intent = classify_intent(req.question)
+        top_k = adaptive_top_k(intent, self.c.settings.RERANK_TOP_K)
+        budget = adaptive_evidence_budget(intent, self.c.settings.EVIDENCE_TOKEN_BUDGET)
+        stages.append(
+            StageInfo(
+                name="query_plan",
+                elapsed_ms=0,
+                detail=f"意图 {intent} → topK={top_k} / 证据预算 {budget} tokens",
+            )
+        )
+
+        # 1) 查询改写（多轮指代消解）
+        t = time.perf_counter()
+        rewritten = req.question
+        if not self.c.llm.is_stub and req.history:
+            rewritten = await self._rewrite(req)
+        stages.append(
+            StageInfo(
+                name="query_rewrite",
+                elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail=rewritten if rewritten != req.question else "无需改写",
+            )
+        )
+
+        # 2) 检索（召回深度随意图自适应）
+        outcome = await self.retrieval.retrieve(rewritten, req.paper_ids, top_k=top_k)
+        stages.extend(outcome.stages)
+
+        # 3) 证据组装（父块上下文扩展 + 自适应 token 预算控制）
+        t = time.perf_counter()
+        evidences = self._build_evidences(outcome.hits)
+        blocks = [self._evidence_block(i, e) for i, e in enumerate(evidences, start=1)]
+        blocks, omitted, compressed = _fit_budget(blocks, budget)
+        stages.append(
+            StageInfo(
+                name="evidence",
+                elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail=_evidence_detail(evidences, blocks, omitted, compressed),
+            )
+        )
+
+        # 3.5) 证据冲突检测（多篇论文结论/指标不一致时显式提示，不静默融合）
+        conflicts = detect_conflicts(evidences)
+        if conflicts:
+            stages.append(
+                StageInfo(
+                    name="conflict_check",
+                    elapsed_ms=0,
+                    detail=f"检测到 {len(conflicts)} 处跨论文冲突，已在回答中显式提示",
+                )
+            )
+
+        # 4) 图证据送 VLM 做视觉校验
+        t = time.perf_counter()
+        await self._enrich_figures(evidences, rewritten)
+        stages.append(
+            StageInfo(
+                name="vlm_figure",
+                elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail=f"{sum(1 for e in evidences if e.vlm_note)} figures read by {self.c.vlm.model}",
+            )
+        )
+
+        preset_meta = get_preset(req.preset)
+        preset_addendum = preset_meta.answer_addendum if preset_meta else ""
+        conflict_hint = format_conflict_hint(conflicts)
+        if conflict_hint:
+            preset_addendum = f"{preset_addendum}\n\n{conflict_hint}" if preset_addendum else conflict_hint
+        messages = build_answer_messages(req.question, blocks, preset_addendum=preset_addendum)
+        trace = self._build_trace(req, rewritten, outcome, intent, top_k, evidences, budget, blocks)
+        return Prepared(
+            question=req.question,
+            rewritten=rewritten,
+            evidences=evidences,
+            blocks=blocks,
+            stages=stages,
+            messages=messages,
+            trace=trace,
+            conflicts=[c.model_dump() for c in conflicts],
+        )
+
+    def _build_trace(
+        self,
+        req: ChatRequest,
+        rewritten: str,
+        outcome,
+        intent: str,
+        top_k: int,
+        evidences: list[Evidence],
+        budget: int = 0,
+        blocks: list[str] | None = None,
+    ) -> RetrievalTrace:
+        """把检索全过程摊开：原始问题 → 改写 → 扩展 → 子查询 → 候选阶梯 → 选中证据。"""
+        titles = []
+        for pid in req.paper_ids:
+            paper = self.c.papers.get(pid)
+            if paper and paper.title:
+                titles.append(paper.title)
+
+        candidates: list[TraceCandidate] = []
+        for i, hit in enumerate(outcome.candidates):
+            selected = i < len(evidences)
+            candidates.append(
+                TraceCandidate(
+                    chunk_id=hit.chunk.chunk_id,
+                    paper_id=hit.chunk.paper_id,
+                    paper_title=self._paper_title(hit.chunk.paper_id),
+                    page=hit.chunk.page,
+                    element_type=hit.chunk.element_type.value,
+                    figure_no=hit.chunk.figure_no,
+                    evidence_id=f"E{i + 1}" if selected else "",
+                    dense_rank=hit.dense_rank,
+                    sparse_rank=hit.sparse_rank,
+                    fused_score=round(hit.fused_score, 6),
+                    rerank_score=round(hit.rerank_score, 6),
+                    selected=selected,
+                    preview=hit.chunk.text[:120],
+                )
+            )
+        return RetrievalTrace(
+            original_query=req.question,
+            rewritten_query=rewritten,
+            expanded_query=outcome.expanded_query,
+            expand_terms=outcome.expand_terms,
+            sub_queries=plan_sub_queries(req.question, titles),
+            intent=intent,
+            top_k=top_k,
+            evidence_budget=budget,
+            evidence_tokens=sum(estimate_tokens(b) for b in (blocks or [])),
+            candidates=candidates,
+        )
+
+    async def _rewrite(self, req: ChatRequest) -> str:
+        history = [(h.role.value, h.content) for h in req.history]
+        msgs = build_rewrite_messages(req.question, history)
+        try:
+            result = await self.c.llm.chat(msgs, temperature=0.0, max_tokens=120)
+            text = result.text.strip().strip('"').strip("'")
+            self.c.devlog.record(
+                "rewrite",
+                provider=result.provider,
+                model=result.model,
+                messages=[m.to_log() for m in msgs],
+                output=text,
+                elapsed_ms=result.elapsed_ms,
+                tags=["online", "rewrite", PROMPT_VERSION],
+            )
+            return text or req.question
+        except Exception as exc:  # noqa: BLE001 - 改写失败直接用原问题
+            logger.warning("rewrite_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            return req.question
+
+    # ------------------------------------------------------------------ 证据
+    def _build_evidences(self, hits) -> list[Evidence]:
+        # 一次性取回父块，用于向上扩展上下文
+        parent_ids = [h.chunk.parent_chunk_id for h in hits if h.chunk.parent_chunk_id]
+        parents = self.c.papers.get_chunks(parent_ids)
+
+        evidences: list[Evidence] = []
+        for idx, hit in enumerate(hits, start=1):
+            title = self._paper_title(hit.chunk.paper_id)
+            parent = parents.get(hit.chunk.parent_chunk_id)
+            element = self._element_of(hit.chunk.paper_id, hit.chunk.element_id)
+            ev = to_evidence(
+                hit, idx, paper_title=title,
+                parent_text=parent.text if parent else "", element=element,
+            )
+            evidences.append(ev)
+        return evidences
+
+    async def _enrich_figures(self, evidences: list[Evidence], question: str) -> None:
+        if self.c.vlm.is_stub:
+            return
+        targets = [e for e in evidences if e.element_type == ElementType.figure.value and e.image_url]
+        for ev in targets[:MAX_VLM_FIGURES]:
+            name = ev.image_url.rsplit("/", 1)[-1]
+            img = asset_path(self.c, ev.paper_id, name)
+            if img is None:
+                continue
+            try:
+                msgs = build_vlm_figure_messages(question, img)
+                result = await self.c.vlm.chat(msgs, temperature=0.1, max_tokens=800)
+                ev.vlm_note = result.text.strip()
+                self.c.devlog.record(
+                    "vlm",
+                    provider=result.provider,
+                    model=result.model,
+                    messages=[m.to_log() for m in msgs],
+                    output=ev.vlm_note,
+                    elapsed_ms=result.elapsed_ms,
+                    paper_id=ev.paper_id,
+                    tags=["online", "figure_qa", PROMPT_VERSION],
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("vlm_figure_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+
+    def _evidence_block(self, idx: int, ev: Evidence) -> str:
+        kind = {
+            "text": "正文",
+            "figure": "插图",
+            "table": "表格",
+            "formula": "公式",
+        }.get(ev.element_type, "证据")
+        loc = f"论文《{ev.paper_title}》第 {ev.page} 页"
+        if ev.section:
+            loc += f" · 章节：{ev.section}"
+        if ev.figure_no:
+            loc += f" · Figure {ev.figure_no}"
+        if ev.element_type == "table" and ev.text:
+            loc += " · 表格"
+
+        parts = [f"[E{idx}] 来源：{loc}（{kind}）"]
+        if ev.element_type == "figure":
+            parts.append(f"图注/描述：{ev.text[:600]}")
+            if ev.vlm_note:
+                parts.append(f"【VLM 视觉解读】\n{ev.vlm_note[:1200]}")
+        elif ev.element_type == "table":
+            parts.append(f"表格内容摘要：{ev.text[:800]}")
+            if ev.html:
+                parts.append(f"<table>\n{ev.html[:MAX_TABLE_HTML]}\n</table>")
+        elif ev.element_type == "formula":
+            parts.append(f"LaTeX：{ev.text[:600]}")
+        else:
+            parts.append(f"原文：{ev.text[:1200]}")
+        return "\n".join(parts)
+
+    # ------------------------------------------------------------------ 回答
+    async def answer(self, req: ChatRequest) -> ChatResponse:
+        started = time.perf_counter()
+        prepared = await self._prepare(req)
+        t = time.perf_counter()
+        degraded = self.c.llm.is_stub
+
+        if not degraded:
+            result = await self.c.llm.chat(prepared.messages, temperature=0.2, max_tokens=2400)
+            text = result.text
+            self.c.devlog.record(
+                "generate",
+                provider=result.provider,
+                model=result.model,
+                messages=[m.to_log() for m in prepared.messages],
+                output=text,
+                elapsed_ms=result.elapsed_ms,
+                paper_id=req.paper_ids[0] if req.paper_ids else "",
+                tags=["online", "qa", PROMPT_VERSION],
+            )
+        else:
+            text = _compose_degraded_answer(prepared)
+
+        prepared.stages.append(
+            StageInfo(name="generate", elapsed_ms=int((time.perf_counter() - t) * 1000),
+                      detail="stub" if degraded else self.c.llm.model)
+        )
+        citations = self._citations(prepared.evidences, text)
+        return ChatResponse(
+            session_id=req.session_id,
+            question=req.question,
+            answer=text,
+            rewritten_query=prepared.rewritten,
+            citations=citations,
+            evidences=prepared.evidences,
+            stages=prepared.stages,
+            trace=prepared.trace,
+            conflicts=prepared.conflicts,
+            degraded=degraded,
+            degraded_reason="未配置 LLM_API_KEY，回答由检索证据直接拼装，非大模型生成" if degraded else "",
+            elapsed_ms=int((time.perf_counter() - started) * 1000),
+        )
+
+    # ------------------------------------------------------------------ 流式
+    async def stream_answer(self, req: ChatRequest):
+        started = time.perf_counter()
+        prepared = await self._prepare(req)
+        degraded = self.c.llm.is_stub
+        yield {
+            "type": "meta",
+            "rewritten": prepared.rewritten,
+            "stages": [s.model_dump() for s in prepared.stages],
+            "evidences": [e.model_dump() for e in prepared.evidences],
+            "trace": prepared.trace.model_dump() if prepared.trace else None,
+            "conflicts": prepared.conflicts,
+            "degraded": degraded,
+            "degraded_reason": "未配置 LLM_API_KEY，回答由检索证据直接拼装" if degraded else "",
+        }
+
+        t = time.perf_counter()
+        if degraded:
+            for piece in _iter_text(_compose_degraded_answer(prepared)):
+                yield {"type": "delta", "text": piece}
+            collected = _compose_degraded_answer(prepared)
+        else:
+            pieces = []
+            async for delta in self.c.llm.stream(prepared.messages, temperature=0.2, max_tokens=2400):
+                pieces.append(delta)
+                yield {"type": "delta", "text": delta}
+            collected = "".join(pieces)
+            self.c.devlog.record(
+                "generate",
+                provider=self.c.llm.name,
+                model=self.c.llm.model,
+                messages=[m.to_log() for m in prepared.messages],
+                output=collected,
+                elapsed_ms=int((time.perf_counter() - t) * 1000),
+                paper_id=req.paper_ids[0] if req.paper_ids else "",
+                tags=["online", "qa", "stream", PROMPT_VERSION],
+            )
+
+        prepared.stages.append(
+            StageInfo(name="generate", elapsed_ms=int((time.perf_counter() - t) * 1000),
+                      detail="stub" if degraded else self.c.llm.model)
+        )
+        yield {
+            "type": "done",
+            "citations": [c.model_dump() for c in self._citations(prepared.evidences, collected)],
+            "stages": [s.model_dump() for s in prepared.stages],
+            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+        }
+
+    # ------------------------------------------------------------------ 辅助
+    def _citations(self, evidences: list[Evidence], answer: str) -> list[Citation]:
+        return parse_citations(evidences, answer)
+
+    def _paper_title(self, paper_id: str) -> str:
+        paper = self.c.papers.get(paper_id)
+        return paper.title if paper else paper_id
+
+    def _element_of(self, paper_id: str, element_id: str) -> Element | None:
+        if not element_id:
+            return None
+        cache = self._element_cache.get(paper_id)
+        if cache is None:
+            cache = {e.element_id: e for e in self.c.papers.list_elements(paper_id, limit=2000)}
+            self._element_cache[paper_id] = cache
+        return cache.get(element_id)
+
+
+def parse_citations(evidences: list[Evidence], answer: str) -> list[Citation]:
+    """从答案中解析 [E*] 引用，映射回证据实体。
+
+    纯函数：按首次出现顺序去重；答案无引用时退化为全部证据
+    （前端至少能看到证据清单）；引用了不存在的编号则忽略——防幻觉引用。
+    """
+    refs: list[str] = []
+    for m in REF_RE.finditer(answer or ""):
+        r = f"[E{m.group(1)}]"
+        if r not in refs:
+            refs.append(r)
+    if not refs:
+        refs = [e.citation_ref for e in evidences]
+
+    by_ref = {e.citation_ref: e for e in evidences}
+    out: list[Citation] = []
+    for ref in refs:
+        ev = by_ref.get(ref)
+        if ev is None:
+            continue
+        out.append(
+            Citation(
+                ref=ref,
+                paper_id=ev.paper_id,
+                paper_title=ev.paper_title,
+                page=ev.page,
+                section=ev.section,
+                element_type=ev.element_type,
+                figure_no=ev.figure_no,
+                element_id="",
+                snippet=ev.text[:260],
+                image_url=ev.image_url,
+            )
+        )
+    return out
+
+
+def _compress_block(block: str, keep: int = 160) -> str:
+    """低相关证据的压缩版：保留来源定位行，正文截断为摘要片段。
+
+    编号 [E*] 在首行原样保留，引用映射不受影响；被压缩不等于被丢弃，
+    模型仍知道这条证据存在，只是内容被截短。
+    """
+    lines = block.split("\n")
+    head = lines[0]
+    body = "\n".join(lines[1:]).strip()
+    if len(body) <= keep:
+        return block
+    return f"{head}\n{body[:keep]}…（以下内容因长度限制省略，仅保留摘要）"
+
+
+def _fit_budget(blocks: list[str], budget: int) -> tuple[list[str], int, int]:
+    """两级 token 预算策略：整块保留 → 压缩摘要 → 丢弃。
+
+    证据块已按相关性从高到低排列，因此：
+    1. 头部证据尽量整块保留（模型需要完整上下文才能准确引用）；
+    2. 放不下的尾部证据先降级为「来源行 + 摘要片段」，让模型知道证据
+       存在、可引用，只是内容被截短——宁给线索，不留黑洞；
+    3. 压缩后仍放不下的才真正丢弃，并在末尾追加系统提示说明缺口。
+    编号保持原位不重排，保证 [E*] 引用与前端证据列表一一对应；
+    至少保留第一条，避免空证据导致模型无锚点可依。
+    """
+    if budget <= 0:
+        return blocks, 0, 0
+    kept: list[str] = []
+    used = 0
+    omitted = 0
+    compressed = 0
+    for block in blocks:
+        cost = estimate_tokens(block)
+        if kept and used + cost > budget:
+            short = _compress_block(block)
+            short_cost = estimate_tokens(short)
+            if short_cost < cost and used + short_cost <= budget:
+                kept.append(short)
+                used += short_cost
+                compressed += 1
+                continue
+            omitted += 1
+            continue
+        kept.append(block)
+        used += cost
+    if omitted or compressed:
+        notes = []
+        if compressed:
+            notes.append(f"{compressed} 条相关证据因上下文长度限制仅保留摘要")
+        if omitted:
+            notes.append(f"{omitted} 条未完整给出")
+        kept.append(
+            f"[系统提示] 另有 {'；'.join(notes)}；"
+            "如当前证据不足以回答问题，请明确说明，不要推测未给出的内容。"
+        )
+    return kept, omitted, compressed
+
+
+def _evidence_detail(
+    evidences: list[Evidence], blocks: list[str], omitted: int, compressed: int = 0
+) -> str:
+    used = sum(estimate_tokens(b) for b in blocks)
+    detail = f"{len(evidences)} 条证据 / 约 {used} tokens"
+    if compressed:
+        detail += f" / {compressed} 条压缩"
+    if omitted:
+        detail += f" / 省略 {omitted} 条"
+    return detail
+
+
+def _compose_degraded_answer(prepared: Prepared) -> str:
+    """无模型时的降级回答：把命中的证据原文摘出来，让链路可验证但不假装懂。"""
+    lines = [
+        "> 当前未配置 LLM_API_KEY，以下为**检索证据原文摘录**，用于验证召回链路，非大模型生成。",
+        "",
+        "## 命中证据",
+    ]
+    for i, ev in enumerate(prepared.evidences, start=1):
+        loc = f"《{ev.paper_title}》第 {ev.page} 页"
+        if ev.figure_no:
+            loc += f" · Figure {ev.figure_no}"
+        lines.append(f"- [E{i}] {loc}｜{ev.text[:200]}")
+    lines += [
+        "",
+        "## 推断（非原文）",
+        "（降级模式下不提供推断）",
+        "",
+        "## 证据不足说明",
+        "配置 LLM_API_KEY 后，本处将输出基于上述证据的模型回答。",
+    ]
+    return "\n".join(lines)
+
+
+def _iter_text(text: str, size: int = 24):
+    for i in range(0, len(text), size):
+        yield text[i : i + size]
+
+
+__all__ = ["GenerationService"]

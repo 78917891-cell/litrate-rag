@@ -1,0 +1,185 @@
+"""集中配置管理。
+
+所有配置一律来自环境变量 / .env，服务启动时统一校验并快速失败。
+密钥只存在于环境变量中，绝不硬编码。
+"""
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(".env",),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # ---------- 服务 ----------
+    APP_ENV: Literal["dev", "test", "prod"] = "dev"
+    LOG_LEVEL: str = "INFO"
+    API_PREFIX: str = "/api/v1"
+    HOST: str = "127.0.0.1"
+    PORT: int = 8000
+    CORS_ORIGINS: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+    )
+
+    # ---------- 存储 ----------
+    DATA_DIR: Path = REPO_ROOT / "data"
+    MAX_UPLOAD_MB: int = 80
+
+    # ---------- PDF 解析 ----------
+    PDF_PARSER: Literal["auto", "mineru", "pymupdf"] = "auto"
+    MINERU_BIN: str = "magic-pdf"
+    PARSE_TIMEOUT_S: int = 900
+
+    # ---------- Embedding ----------
+    EMBED_PROVIDER: Literal["auto", "bge_m3", "dashscope", "hash"] = "auto"
+    EMBED_MODEL: str = "BAAI/bge-m3"
+    EMBED_DIM: int = 1024
+    EMBED_DEVICE: str = "cuda"
+
+    # ---------- Reranker ----------
+    RERANK_PROVIDER: Literal["auto", "bge_reranker", "dashscope", "none"] = "auto"
+    RERANK_MODEL: str = "BAAI/bge-reranker-v2-m3"
+    RERANK_DEVICE: str = "cuda"
+
+    # ---------- LLM / VLM ----------
+    LLM_PROVIDER: Literal["auto", "openai_compat", "stub"] = "auto"
+    LLM_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    LLM_API_KEY: str = ""
+    LLM_MODEL: str = "qwen-plus"
+    VLM_MODEL: str = "qwen2.5-vl-72b-instruct"
+    REQUEST_TIMEOUT_S: int = 90
+    # 模型 API 429/5xx/超时的重试次数（指数退避 + 抖动）
+    LLM_MAX_RETRIES: int = 4
+
+    # ---------- 向量库 ----------
+    QDRANT_MODE: Literal["local", "memory", "server"] = "local"
+    QDRANT_URL: str = ""
+
+    # ---------- 检索 ----------
+    TOP_K_DENSE: int = 30
+    TOP_K_SPARSE: int = 30
+    RRF_K: int = 60
+    RERANK_TOP_K: int = 6
+    # 证据组装的总 token 预算：超了就按相关性截断，防止 VLM/LLM 上下文溢出
+    EVIDENCE_TOKEN_BUDGET: int = 3200
+    MAX_VLM_FIGURES: int = 3
+    # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
+    CACHE_ENABLED: bool = True
+
+    # ------------------------------------------------------------------
+    # 校验
+    # ------------------------------------------------------------------
+    @field_validator("API_PREFIX")
+    @classmethod
+    def _check_prefix(cls, v: str) -> str:
+        if not v.startswith("/") or v.endswith("/"):
+            raise ValueError("API_PREFIX 必须以 / 开头且不能以 / 结尾")
+        return v
+
+    @field_validator("MAX_UPLOAD_MB", "EMBED_DIM", "REQUEST_TIMEOUT_S")
+    @classmethod
+    def _check_positive(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("该配置项必须为正整数")
+        return v
+
+    @field_validator("TOP_K_DENSE", "TOP_K_SPARSE", "RERANK_TOP_K")
+    @classmethod
+    def _check_topk(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("召回/精排数量必须为正整数")
+        return v
+
+    @model_validator(mode="after")
+    def _derive_paths(self) -> "Settings":
+        # 环境变量里留空时退回默认值
+        if not str(self.DATA_DIR).strip():
+            object.__setattr__(self, "DATA_DIR", REPO_ROOT / "data")
+
+        if self.RERANK_TOP_K > self.TOP_K_DENSE:
+            raise ValueError("RERANK_TOP_K 不能大于 TOP_K_DENSE")
+
+        # 百炼兼容端点缺失协议时自动补 https
+        if self.LLM_BASE_URL and not self.LLM_BASE_URL.startswith(("http://", "https://")):
+            object.__setattr__(self, "LLM_BASE_URL", f"https://{self.LLM_BASE_URL}")
+        return self
+
+    # ------------------------------------------------------------------
+    # 派生路径
+    # ------------------------------------------------------------------
+    @property
+    def upload_dir(self) -> Path:
+        return self.DATA_DIR / "storage" / "papers"
+
+    @property
+    def asset_dir(self) -> Path:
+        return self.DATA_DIR / "storage" / "assets"
+
+    @property
+    def parse_dir(self) -> Path:
+        return self.DATA_DIR / "storage" / "parsed"
+
+    @property
+    def db_path(self) -> Path:
+        return self.DATA_DIR / "literag.db"
+
+    @property
+    def qdrant_path(self) -> Path:
+        return self.DATA_DIR / "qdrant"
+
+    @property
+    def devlog_dir(self) -> Path:
+        return self.DATA_DIR / "devlogs"
+
+    def ensure_dirs(self) -> None:
+        for p in (
+            self.DATA_DIR,
+            self.upload_dir,
+            self.asset_dir,
+            self.parse_dir,
+            self.db_path.parent,
+            self.qdrant_path,
+            self.devlog_dir,
+        ):
+            p.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def is_prod(self) -> bool:
+        return self.APP_ENV == "prod"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    # lru_cache 会屏蔽 os.environ 的运行时改动，测试/CLI 里可显式 reload
+    return Settings()
+
+
+def reload_settings() -> Settings:
+    get_settings.cache_clear()
+    return get_settings()
+
+
+def load_env_file(path: Path | None = None) -> None:
+    """CLI 场景：显式加载 .env 到进程环境。"""
+    target = path or (REPO_ROOT / "backend" / ".env")
+    if not target.exists():
+        return
+    for line in target.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip())
