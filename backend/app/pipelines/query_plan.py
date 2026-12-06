@@ -78,11 +78,42 @@ def adaptive_evidence_budget(intent: str, base: int = 3200) -> int:
     return table.get(intent, base)
 
 
+# 多查询扩展：按查询命中的概念维度生成互补检索视角（借鉴 Multi-Query Retrieval）。
+# 纯规则、无 LLM：降级模式同样可用；每个视角是「原问题 + 一个概念聚焦词」，
+# 目的是从同一批语料里捞出不同侧面的证据，再用 RRF 合并去重。
+_ASPECT_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"方法|如何|怎么|架构|模块|method|approach|how", "method architecture"),
+    (r"实验|指标|性能|效果|精度|消融|experiment|metric|result", "experiment results metric"),
+    (r"损失|公式|符号|loss|formula|equation", "loss formula definition"),
+    (r"贡献|创新|贡献点|novel|contribution", "contribution novelty"),
+    (r"局限|缺点|不足|问题|limitation|weakness", "limitation weakness"),
+)
+
+
+def multi_query_views(question: str, intent: str) -> list[str]:
+    """生成互补检索视角；简单问题返回空列表（不额外花钱买噪声）。
+
+    返回里不含原问题本身——原问题永远由主检索路径覆盖，这里只补「侧面」。
+    最多返回 2 个视角：覆盖再广也要控制 embed 次数与噪声。
+    """
+    if intent == INTENT_SIMPLE:
+        return []
+    q = (question or "").lower()
+    views: list[str] = []
+    for pattern, focus in _ASPECT_PATTERNS:
+        if re.search(pattern, q):
+            views.append(f"{question.strip()} {focus}")
+        if len(views) >= 2:
+            break
+    return views
+
+
 __all__ = [
     "classify_intent",
     "plan_sub_queries",
     "adaptive_top_k",
     "adaptive_evidence_budget",
+    "multi_query_views",
     "INTENT_SIMPLE",
     "INTENT_COMPLEX",
     "INTENT_CROSS",
