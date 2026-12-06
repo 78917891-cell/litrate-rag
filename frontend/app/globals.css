@@ -2,8 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
+/* KaTeX 公式样式：公式渲染依赖这份字体与排版定义，缺了会显示成一堆错位字符。
+   放在 Tailwind 之后引入，避免被 preflight 的 base 样式覆盖。 */
+@import "katex/dist/katex.min.css";
+
 :root {
   --font-sans: "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", "Segoe UI", sans-serif;
+  --brand-gradient: linear-gradient(120deg, #1d4ed8 0%, #2563eb 48%, #4f8df7 100%);
 }
 
 html,
@@ -11,67 +16,142 @@ body {
   height: 100%;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   @apply bg-ink-50 text-ink-800 antialiased;
+  /* 顶部两团很淡的蓝色光晕：整站保持清爽，但不至于像白板一样平 */
+  background-image:
+    radial-gradient(1100px 520px at 8% -10%, rgba(59, 130, 246, 0.13), transparent 62%),
+    radial-gradient(900px 460px at 96% -6%, rgba(99, 102, 241, 0.09), transparent 60%);
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+/* 选中文本也用品牌色，细节统一 */
+::selection {
+  background: #bfdbfe;
+  color: #1e3a8a;
 }
 
 @layer components {
   .card {
-    @apply rounded-xl border border-ink-200 bg-white shadow-card;
+    @apply relative rounded-2xl border border-ink-200/70 bg-white/95 shadow-card backdrop-blur-sm;
+  }
+
+  .card-hover {
+    @apply transition duration-200 hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-pop;
   }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium
-           transition disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium
+           transition duration-200 disabled:cursor-not-allowed disabled:opacity-50
+           focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-100;
   }
   .btn-primary {
-    @apply btn bg-brand-600 text-white hover:bg-brand-700;
+    @apply btn border border-transparent text-white shadow-float;
+    background-image: var(--brand-gradient);
+  }
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.07);
+    transform: translateY(-1px);
   }
   .btn-ghost {
-    @apply btn border border-ink-200 bg-white text-ink-700 hover:bg-ink-50;
+    @apply btn border border-ink-200 bg-white text-ink-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700;
   }
   .btn-danger {
     @apply btn border border-rose-200 bg-white text-rose-600 hover:bg-rose-50;
   }
 
   .input {
-    @apply w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-800
-           outline-none placeholder:text-ink-400 focus:border-brand-400 focus:ring-2 focus:ring-brand-100;
+    @apply w-full rounded-xl border border-ink-200 bg-white/90 px-3.5 py-2 text-sm text-ink-800
+           outline-none transition placeholder:text-ink-400
+           focus:border-brand-400 focus:bg-white focus:ring-4 focus:ring-brand-100/70;
   }
 
   .chip {
-    @apply inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium;
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium;
+  }
+
+  /* 首页主视觉：蓝色渐变卡片 + 细网格纹理 */
+  .page-hero {
+    @apply relative overflow-hidden rounded-3xl border border-white/60 shadow-pop;
+    background-image: linear-gradient(122deg, #1d4ed8 0%, #2563eb 40%, #4f8df7 74%, #82aaff 100%);
+  }
+  .page-hero::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      radial-gradient(420px 300px at 82% 18%, rgba(255, 255, 255, 0.28), transparent 70%),
+      radial-gradient(360px 260px at 12% 110%, rgba(255, 255, 255, 0.16), transparent 70%);
+    pointer-events: none;
+  }
+  .page-hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+    background-size: 28px 28px;
+    mask-image: linear-gradient(90deg, transparent 45%, #000 100%);
+    pointer-events: none;
+  }
+
+  .stat-card {
+    @apply relative overflow-hidden rounded-2xl border border-ink-200/70 bg-white/90 px-4 py-3.5 shadow-card
+           transition duration-200 hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-pop;
+  }
+  .stat-value {
+    @apply text-[26px] font-semibold leading-tight tracking-tight text-ink-900;
+  }
+
+  .section-kicker {
+    @apply inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-brand-700;
+  }
+
+  .soft-panel {
+    @apply rounded-xl border border-ink-200/70 bg-ink-50/70 px-3 py-2.5;
   }
 
   .scroll-thin {
     scrollbar-width: thin;
-    scrollbar-color: #cbd0dc transparent;
+    scrollbar-color: #bcc9dd transparent;
   }
   .scroll-thin::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   .scroll-thin::-webkit-scrollbar-thumb {
-    background: #cbd0dc;
+    background: #bcc9dd;
     border-radius: 999px;
   }
+  .scroll-thin::-webkit-scrollbar-thumb:hover {
+    background: #8e9db8;
+  }
 
-  /* 论文表格渲染 */
+  /* 论文 / 对比表格渲染 */
   .rag-table {
-    @apply w-full border-collapse text-xs;
+    @apply w-full border-collapse overflow-hidden text-xs;
   }
   .rag-table th,
   .rag-table td {
-    @apply border border-ink-200 px-2 py-1 text-left;
+    @apply border border-ink-200 px-2.5 py-1.5 text-left leading-relaxed;
   }
   .rag-table th {
-    @apply bg-ink-50 font-semibold text-ink-700;
+    @apply bg-brand-50/80 font-semibold text-ink-700;
   }
 }
 
-/* Markdown 回答正文排版 */
+/* Markdown 回答正文排版：字号与行高放宽，长时间阅读不累 */
+.answer-md h1 {
+  @apply mb-3 text-[17px] font-semibold tracking-tight text-ink-900;
+}
 .answer-md h2 {
-  @apply mt-4 mb-2 text-sm font-semibold text-ink-900;
+  @apply mt-5 mb-2 text-[15px] font-semibold text-ink-900;
 }
 .answer-md h2:first-child {
   @apply mt-0;
@@ -84,26 +164,51 @@ body {
   @apply my-2 space-y-1.5 pl-5;
 }
 .answer-md li {
-  @apply list-disc text-sm leading-relaxed text-ink-700;
+  @apply list-disc text-sm leading-7 text-ink-700;
 }
 .answer-md ol li {
   @apply list-decimal;
 }
 .answer-md p {
-  @apply my-1.5 text-sm leading-relaxed text-ink-700;
+  @apply my-2 text-sm leading-7 text-ink-700;
 }
 .answer-md code {
-  @apply rounded bg-ink-100 px-1 py-0.5 font-mono text-[12px] text-ink-800;
+  @apply rounded-md bg-brand-50 px-1 py-0.5 font-mono text-[12px] text-brand-800;
 }
 .answer-md pre {
-  @apply my-2 overflow-x-auto rounded-lg bg-ink-900 p-3 text-[12px] leading-relaxed text-ink-100;
+  @apply my-3 overflow-x-auto rounded-xl bg-ink-900 p-3.5 text-[12px] leading-relaxed text-ink-100;
+}
+.answer-md pre code {
+  @apply bg-transparent p-0 text-inherit;
 }
 .answer-md blockquote {
-  @apply my-2 border-l-2 border-amber-300 bg-amber-50/60 px-3 py-2 text-xs text-amber-800;
+  @apply my-3 rounded-r-lg border-l-[3px] border-brand-400 bg-brand-50/60 px-3 py-2 text-xs leading-relaxed text-brand-900;
 }
 .answer-md strong {
   @apply font-semibold text-ink-900;
 }
+.answer-md a {
+  @apply text-brand-700 underline decoration-brand-300 underline-offset-2;
+}
 .answer-md table {
   @apply rag-table;
+}
+
+/* 打印时去掉背景光晕，避免浪费墨水 */
+@media print {
+  body {
+    background-image: none;
+  }
+}
+
+/* 尊重系统「减少动态效果」设置：动效与平滑滚动一律降级 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

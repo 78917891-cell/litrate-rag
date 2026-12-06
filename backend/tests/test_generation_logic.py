@@ -103,3 +103,55 @@ class TestDegradedAnswer:
         p = Prepared(question="q", rewritten="q")
         text = _compose_degraded_answer(p)
         assert "命中证据" in text  # 结构完整，不崩
+
+
+class TestDegradedFormulaDelimiters:
+    """公式必须带 $$ 定界符，否则前端 KaTeX 不渲染。
+
+    回归背景：曾经只在前端接了 KaTeX，后端却吐裸 LaTeX，
+    结果"公式渲染"在页面上是假的——一条都没渲染出来。
+    """
+
+    def _ev_formula(self, text="L = Σ_i λ_i || f(x) - φ(x) ||^2_2", latex="", etype="formula"):
+        return Evidence(
+            evidence_id="E1",
+            citation_ref="[E1]",
+            paper_id="p1",
+            paper_title="T",
+            element_type=etype,
+            page=2,
+            text=text,
+            latex=latex,
+        )
+
+    def test_formula_is_wrapped_in_display_delimiters(self):
+        p = Prepared(question="q", rewritten="q", evidences=[self._ev_formula()])
+        text = _compose_degraded_answer(p)
+        assert "$$L = Σ_i λ_i" in text, f"公式未加定界符：{text}"
+
+    def test_latex_field_takes_precedence(self):
+        p = Prepared(question="q", rewritten="q",
+                     evidences=[self._ev_formula(text="原文形态", latex=r"\Sigma_i \lambda_i")])
+        text = _compose_degraded_answer(p)
+        assert r"$$\Sigma_i \lambda_i$$" in text
+        assert "原文形态" not in text
+
+    def test_plain_text_evidence_not_wrapped(self):
+        """普通正文不能误加定界符——否则正文里的 $ 会被当公式吃掉。"""
+        p = Prepared(question="q", rewritten="q",
+                     evidences=[self._ev_formula(text="方法部分说明文字", etype="text")])
+        text = _compose_degraded_answer(p)
+        assert "$$" not in text
+        assert "方法部分说明文字" in text
+
+    def test_element_type_formula_without_latex_falls_back_to_text(self):
+        p = Prepared(question="q", rewritten="q",
+                     evidences=[self._ev_formula(text="x^2 + y^2", latex="")])
+        text = _compose_degraded_answer(p)
+        assert "$$x^2 + y^2$$" in text
+
+    def test_empty_formula_body_not_wrapped(self):
+        """空公式别产出 $$ $$ 这种空壳。"""
+        p = Prepared(question="q", rewritten="q", evidences=[self._ev_formula(text="", latex="")])
+        text = _compose_degraded_answer(p)
+        assert "$$" not in text

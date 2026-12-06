@@ -50,6 +50,19 @@ CHANGELOG: list[PromptVersionOut] = [
         ],
         snippet="【证据】（Prompt 版本 {version}）\n[E1] 来源：论文《X》第 N 页 · 章节：… · Figure 3",
     ),
+    PromptVersionOut(
+        version="v1.3",
+        status="current",
+        summary="公式强制 $$…$$ 定界符，让 LaTeX 真正渲染出来。",
+        problem="v1.2 只要求“给出 LaTeX 原文”，没规定定界符。模型输出的裸 LaTeX "
+                "（如 L = Σ_i λ_i …）前端 KaTeX 识别不了，原样吐成字符串——"
+                "页面上写了“公式已渲染”，实际一条都没渲染。降级模式的证据拼装同样漏了这层。",
+        changes=[
+            "系统提示第 4 条明确：独立公式用 $$…$$、行内公式用 $…$，不写定界符用户看不懂",
+            "降级答案组装给公式证据自动补 $$…$$（优先 latex 字段，无则回退 text）",
+        ],
+        snippet="涉及公式时，必须给出 LaTeX 原文…必须**用 $$…$$ 包裹（独立成段）或 $…$ 包裹（行内）",
+    ),
 ]
 
 

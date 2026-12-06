@@ -515,6 +515,20 @@ def _evidence_detail(
     return detail
 
 
+def _evidence_line(ev) -> str:
+    """单条证据在降级回答里的呈现。
+
+    公式必须包 `$$…$$`：前端 KaTeX 只认定界符里的 LaTeX，裸文本会被当普通字符串原样吐出。
+    曾经漏掉这一步——页面上"公式已渲染"是假的，实际一条都没渲染。
+    这里优先用 `latex` 字段（解析器规整过的），没有才退回 `text`。
+    """
+    if ev.element_type == "formula" or ev.latex:
+        body = (ev.latex or ev.text or "").strip()
+        if body:
+            return f"$${body}$$"
+    return (ev.text or "")[:200]
+
+
 def _compose_degraded_answer(prepared: Prepared) -> str:
     """无模型时的降级回答：把命中的证据原文摘出来，让链路可验证但不假装懂。"""
     lines = [
@@ -526,7 +540,7 @@ def _compose_degraded_answer(prepared: Prepared) -> str:
         loc = f"《{ev.paper_title}》第 {ev.page} 页"
         if ev.figure_no:
             loc += f" · Figure {ev.figure_no}"
-        lines.append(f"- [E{i}] {loc}｜{ev.text[:200]}")
+        lines.append(f"- [E{i}] {loc}｜{_evidence_line(ev)}")
     lines += [
         "",
         "## 推断（非原文）",
