@@ -11,6 +11,7 @@ from app.schemas.paper import (
     IngestAccepted,
     PaperDetailOut,
     PaperOut,
+    PaperStatus,
     UploadAcceptedOut,
 )
 from app.services.cache import sha256_bytes
@@ -48,13 +49,26 @@ class PaperService:
                 )
                 continue
 
-            # 同一份文件重复上传：直接复用已有论文，不重复解析、不重复占显存
+            # 同一份文件重复上传：复用已有论文，不重复解析、不重复占显存。
+            #
+            # 为什么中间态（pending/parsing/embedding）也要复用：
+            # 原先只认 status=="ready"，于是论文还在解析时被再次上传，
+            # 会新建第二条记录并**再跑一遍完整 ingest**——同一份 PDF 占两份存储、
+            # 两份向量、两次显存。触发路径很日常：网络慢重复点击、拖拽误落到两个文件、
+            # 前端超时重试。
+            #
+            # 唯一例外是 failed：那个必须允许重传，否则用户遇到偶发解析失败就再也无法重试，
+            # 只能去清库。返回时用 real 的现有状态（而非写死 ready），调用方才知道该继续轮询。
             content_hash = sha256_bytes(data)
             existing = self.c.papers.find_by_hash(content_hash)
-            if existing is not None and existing.status == "ready":
+            if existing is not None and existing.status != PaperStatus.failed:
                 accepted.append(
-                    IngestAccepted(paper_id=existing.paper_id, filename=filename,
-                                   status="ready", reused=True)
+                    IngestAccepted(
+                        paper_id=existing.paper_id,
+                        filename=filename,
+                        status=existing.status,
+                        reused=True,
+                    )
                 )
                 continue
 
