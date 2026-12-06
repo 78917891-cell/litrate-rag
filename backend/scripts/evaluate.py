@@ -64,6 +64,7 @@ class QuestionResult:
     faithfulness: float = 0.0
     citation_accuracy: float = 0.0
     numeric_fidelity: float = 0.0
+    answer_relevancy: float = 0.0
     answer: str = ""
     n_evidence: int = 0
     n_sentences: int = 0
@@ -188,6 +189,21 @@ def numeric_fidelity(answer: str, evidence_text: str) -> float:
     return ok / len(nums)
 
 
+def answer_relevancy(question: str, answer: str) -> float:
+    """RAGAS answer_relevancy 的无 LLM 可复现近似：问题要点被答案覆盖的比例。
+
+    RAGAS 原版用 LLM 反向生成问题再算相似度；这里为保持离线可复现、不依赖 Key，
+    改用「问题的内容词有多少出现在答案里」——与 faithfulness 同一套词覆盖口径，
+    但方向相反：faithfulness 看答案是否忠于证据，relevancy 看答案是否切题。
+    问题无实词时返回 1.0（无从判定偏离，不给无意义的低分）。
+    """
+    q_tokens = set(content_tokens(question))
+    if not q_tokens:
+        return 1.0
+    a_tokens = set(content_tokens(answer))
+    return len(q_tokens & a_tokens) / len(q_tokens)
+
+
 # ------------------------------------------------------------------ 评测主流程
 class Evaluator:
     def __init__(self, top_k: int) -> None:
@@ -283,6 +299,7 @@ class Evaluator:
         result.n_sentences = n_sent
         result.citation_accuracy = citation_accuracy(resp.answer, resp.citations, improved_ev)
         result.numeric_fidelity = numeric_fidelity(resp.answer, evidence_text)
+        result.answer_relevancy = answer_relevancy(q["question"], resp.answer)
         if resp.degraded:
             result.notes.append("降级模式（无 LLM_API_KEY）：答案为证据原文拼装")
         return result
@@ -325,6 +342,7 @@ def build_report(results: list[QuestionResult], top_k: int, eval_meta: dict) -> 
         lines.append(f"| {label} | {n:.3f} | {i:.3f} | {delta} |")
     lines += [
         f"| Faithfulness（句子级支撑率） | — | {_avg(results, 'faithfulness'):.3f} | — |",
+        f"| Answer Relevancy（切题率） | — | {_avg(results, 'answer_relevancy'):.3f} | — |",
         f"| 引用准确率 | — | {_avg(results, 'citation_accuracy'):.3f} | — |",
         f"| 数值保真率 | — | {_avg(results, 'numeric_fidelity'):.3f} | — |",
         "",
@@ -345,14 +363,14 @@ def build_report(results: list[QuestionResult], top_k: int, eval_meta: dict) -> 
         "",
         "## 3. 逐题明细",
         "",
-        "| 题号 | 题型 | Naive R | 改进 R | Naive nDCG | 改进 nDCG | 忠实度 | 引用准确 | 数值保真 | 证据数 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| 题号 | 题型 | Naive R | 改进 R | Naive nDCG | 改进 nDCG | 忠实度 | 切题率 | 引用准确 | 数值保真 | 证据数 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in results:
         lines.append(
             f"| {r.qid} | {r.category} | {r.naive_recall:.2f} | {r.improved_recall:.2f} | "
             f"{r.naive_ndcg:.2f} | {r.improved_ndcg:.2f} | {r.faithfulness:.2f} | "
-            f"{r.citation_accuracy:.2f} | {r.numeric_fidelity:.2f} | {r.n_evidence} |"
+            f"{r.answer_relevancy:.2f} | {r.citation_accuracy:.2f} | {r.numeric_fidelity:.2f} | {r.n_evidence} |"
         )
     lines += [
         "",
@@ -363,6 +381,8 @@ def build_report(results: list[QuestionResult], top_k: int, eval_meta: dict) -> 
         "- **nDCG@k**：二元增益排序指标，命中的定位器 gain=1，按首次命中位置折算。",
         "- **Faithfulness**：答案句子内容词在证据文本中的覆盖率 ≥ 0.6 记为「有支撑」，"
         "取有支撑句子占比（无 LLM 环境下的可复现近似；配置 LLM 后可用 LLM-as-judge 复核）。",
+        "- **Answer Relevancy（切题率）**：问题内容词在答案中出现的比例（RAGAS 同名指标的无 LLM 可复现近似；"
+        "原版用 LLM 反向生成问题算相似度，这里用词覆盖，与忠实度同一口径、方向相反）。",
         "- **引用准确率**：带 `[E*]` 引用的句子中，所引证据与该句内容有词重叠的比例。",
         "- **数值保真率**：答案中出现的数值能在证据文本中找到的比例（专防编造数字）。",
         "",
@@ -370,8 +390,8 @@ def build_report(results: list[QuestionResult], top_k: int, eval_meta: dict) -> 
         "",
         "仅稠密向量召回 Top-3：不混合 BM25、不重排、不做父块上下文扩展、不做证据 token 预算、",
         "不做查询扩展、不做多篇均衡。",
-        "改进版 = 中英双语查询扩展 → 稠密 + BM25 双路召回 → RRF 融合 → 按论文轮询均衡 →",
-        "Reranker 精排 → 父子块上下文 → 证据 token 预算 → 带引用生成。",
+        "改进版 = 中英双语查询扩展 → 稠密 + BM25 双路召回（复杂题加多查询视角 RRF 融合）→ RRF 融合 →",
+        "按论文轮询均衡 → 上下文增强 Reranker 精排（章节/论文/父块）→ 父子块上下文 → 证据 token 预算 → 带引用生成。",
         "",
         "## 6. 评测驱动的改进记录（评测不是终点，是找到问题的工具）",
         "",
@@ -424,6 +444,7 @@ async def _main() -> int:
     print(f"Recall@{args.top_k}   naive={_avg(results, 'naive_recall'):.3f}  improved={_avg(results, 'improved_recall'):.3f}")
     print(f"nDCG@{args.top_k}     naive={_avg(results, 'naive_ndcg'):.3f}  improved={_avg(results, 'improved_ndcg'):.3f}")
     print(f"Faithfulness   {_avg(results, 'faithfulness'):.3f}")
+    print(f"切题率          {_avg(results, 'answer_relevancy'):.3f}")
     print(f"引用准确率      {_avg(results, 'citation_accuracy'):.3f}")
     print(f"数值保真率      {_avg(results, 'numeric_fidelity'):.3f}")
     print(f"报告已写入 {out}")
