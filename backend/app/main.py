@@ -15,6 +15,7 @@ from app.api.routes import (
     chat,
     compare,
     devlogs,
+    docs_report,
     export,
     glossary,
     health,
@@ -111,6 +112,7 @@ def create_app() -> FastAPI:
     api_router.include_router(prompts.router)
     api_router.include_router(projects.router)
     api_router.include_router(glossary.router)
+    api_router.include_router(docs_report.router)
     app.include_router(api_router)
 
     # 探针直接挂在根路径，方便容器与前端探活

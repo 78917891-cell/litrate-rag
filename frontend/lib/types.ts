@@ -351,3 +351,18 @@ export interface ProjectDetail extends Project {
   annotations: ProjectAnnotation[];
   papers: { paper_id: string; title: string; year: string; venue: string; status: string }[];
 }
+
+/** 文档元信息（对应 GET /docs） */
+export interface DocMeta {
+  doc_id: string;
+  path: string;
+  exists: boolean;
+  size: number;
+  updated_at: number;
+}
+
+/** 文档全文（对应 GET /docs/{doc_id}） */
+export interface DocContent extends DocMeta {
+  content: string;
+  lines: number;
+}

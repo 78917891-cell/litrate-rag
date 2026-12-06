@@ -3,6 +3,8 @@ import type {
   ChatResponse,
   CompareResponse,
   DevLogRecord,
+  DocContent,
+  DocMeta,
   Element,
   FeedbackOut,
   FeedbackRecord,
@@ -262,6 +264,12 @@ export const api = {
   devlogStats: () => request<{ total: number; by_kind: Record<string, number> }>("/devlogs/stats"),
   exportDevlogs: (limit = 200) =>
     request<{ markdown: string }>(`/devlogs/export?limit=${limit}`).then((r) => r.markdown),
+
+  // ---- 仓库文档（评测报告 / Prompt 日志）----
+  // 为什么走后端而不在前端直接 import markdown：数字只有一处真相。
+  // 重跑评测后报告文件变了，页面自动跟着变，不会出现「页面写 1.000、报告写 0.875」的分裂。
+  listDocs: () => request<DocMeta[]>("/docs"),
+  getDoc: (docId: string) => request<DocContent>(`/docs/${docId}`),
 };
 
 export function pdfFileUrl(paperId: string, page?: number): string {
