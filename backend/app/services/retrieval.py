@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from app.domain.entities import Chunk, Element, ElementType, Hit
 from app.pipelines.lexicon import expand_query
+from app.pipelines.query_plan import classify_intent, multi_query_views
 from app.services.container import Container
 from app.schemas.chat import Evidence, StageInfo
 
@@ -101,6 +102,29 @@ class RetrievalService:
         stages.append(StageInfo(name="dense_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
                                 detail=f"{len(dense)} hits"))
 
+        # 1.5) 多查询扩展（Multi-Query Retrieval，借鉴 CORTEX/LightRAG）：
+        # 复杂/跨论文问题按概念维度生成互补视角，各自独立召回后按 RRF 并入 dense。
+        # 简单问题不触发（multi_query_views 返回空），降级模式因是纯词典规则同样可用。
+        views = multi_query_views(query, classify_intent(query))
+        if views:
+            view_vecs = await self.c.embedder.embed(views)
+            view_results = await asyncio.gather(*[
+                asyncio.to_thread(
+                    self.c.vector.search, v, settings.TOP_K_DENSE,
+                    list(paper_ids) if paper_ids else None,
+                )
+                for v in view_vecs
+            ])
+            # 把每个视角当作一条独立召回路，RRF 融合进 dense（去重后仍按相关性排序）。
+            # 截断回 TOP_K_DENSE：保持稠密路召回深度语义一致，避免多视角把候选池放大数倍，
+            # 也让下游 _rank_of 给出的 dense_rank 落在稳定区间。
+            merged = _rrf_multi([dense] + list(view_results), k=settings.RRF_K)
+            dense = merged[:settings.TOP_K_DENSE]
+            stages.append(StageInfo(
+                name="multi_query", elapsed_ms=0,
+                detail=f"{len(views)} 视角扩展并入 dense：{'、'.join(views)}",
+            ))
+
         # 2) BM25 稀疏召回
         t = time.perf_counter()
         sparse = await asyncio.to_thread(
@@ -154,7 +178,10 @@ class RetrievalService:
         t = time.perf_counter()
         ladder: list[Hit] = []
         if candidates:
-            docs = [self._doc_of(h) for h in candidates]
+            # 父块上下文只取一次，供上下文增强精排复用（生成侧仍会再取，互不干扰）
+            parent_ids = [h.chunk.parent_chunk_id for h in candidates if h.chunk.parent_chunk_id]
+            parent_map = self.c.papers.get_chunks(parent_ids) if parent_ids else {}
+            docs = [self._doc_of(h, parent_map=parent_map) for h in candidates]
             ranked = await self.c.reranker.rerank(expanded, docs, len(candidates))
             ladder = [candidates[i] for i, _ in ranked]
             for score, hit in zip([s for _, s in ranked], ladder):
@@ -201,10 +228,32 @@ class RetrievalService:
             gate_threshold=gate_threshold,
         )
 
-    @staticmethod
-    def _doc_of(hit: Hit) -> str:
-        prefix = f"[{hit.chunk.element_type.value}] "
-        return f"{prefix}{hit.chunk.text[:1200]}"
+    def _doc_of(self, hit: Hit, *, parent_map: dict[str, Chunk] | None = None) -> str:
+        """精排用的候选文档：正文 + 章节/论文/父块上下文。
+
+        借鉴 Contextual Retrieval（RAGFlow DeepDoc / Anthropic 同类思路）：
+        CrossEncoder 只看到孤立子块时会误判——比如「它提升了 3.2%」脱离了
+        「论文《X》第 4 节 · 评价指标」就没有判别力。把已结构化的元数据
+        （章节路径、论文标题、父块首句）拼进候选，等于把现成的上下文还给精排，
+        不改变召回集合与顺序，只在真 reranker 下影响相关性分数。
+
+        降级模式下 reranker 是 PassthroughReranker（分数按位置算、不看内容），
+        因此这里增强的文本对降级链路零影响——行为保持一致。
+        """
+        c = hit.chunk
+        parts: list[str] = []
+        title = self.c.papers.get(c.paper_id)
+        if title is not None and getattr(title, "title", ""):
+            parts.append(f"论文《{title.title}》")
+        if c.section_path:
+            parts.append(f"章节：{c.section_path}")
+        if parent_map and c.parent_chunk_id:
+            parent = parent_map.get(c.parent_chunk_id)
+            if parent is not None and parent.text:
+                parts.append(f"上下文：{parent.text[:240]}")
+        prefix = f"[{c.element_type.value}] "
+        header = " · ".join(parts)
+        return f"{prefix}{header}\n{c.text[:1200]}" if header else f"{prefix}{c.text[:1200]}"
 
 
 def _rrf(dense: list[tuple[str, float]], sparse: list[tuple[str, float]], k: int = 60):
@@ -213,6 +262,20 @@ def _rrf(dense: list[tuple[str, float]], sparse: list[tuple[str, float]], k: int
         scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank)
     for rank, (cid, _) in enumerate(sparse, start=1):
         scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank)
+    return sorted(scores.items(), key=lambda x: x[1], reverse=True)
+
+
+def _rrf_multi(lists: list[list[tuple[str, float]]], k: int = 60):
+    """按名次融合任意多路召回（每路内部已按相关性降序）。
+
+    只取 chunk_id、忽略各路原始分数——与 _rrf 一致的口径：不同召回路的
+    分数不可直接比较（稠密余弦 vs 相似度），RRF 用名次规避了这个难题。
+    同一 cid 在多路命中会累加权重，天然实现「多视角都认可的证据更靠前」。
+    """
+    scores: dict[str, float] = {}
+    for one in lists:
+        for rank, (cid, _) in enumerate(one, start=1):
+            scores[cid] = scores.get(cid, 0.0) + 1.0 / (k + rank)
     return sorted(scores.items(), key=lambda x: x[1], reverse=True)
 
 
