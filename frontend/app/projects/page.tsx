@@ -217,7 +217,7 @@ export default function ProjectsPage() {
               {detail.papers.map((p) => (
                 <li
                   key={p.paper_id}
-                  className="flex items-center gap-2 rounded-lg border border-ink-200 bg-white px-2.5 py-1.5"
+                  className="flex items-center gap-2 rounded-xl border border-ink-200/70 bg-white px-2.5 py-1.5 shadow-sm"
                 >
                   <span className="min-w-0 flex-1 truncate text-xs text-ink-700">
                   {truncate(p.title || p.paper_id, 60)}

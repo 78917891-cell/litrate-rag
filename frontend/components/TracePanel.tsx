@@ -19,10 +19,10 @@ const INTENT_TONE: Record<string, string> = {
 function Step({ n, label, children }: { n: string; label: string; children: React.ReactNode }) {
   return (
     <div className="relative pl-6">
-      <span className="absolute left-0 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-100 text-[10px] font-bold text-brand-700">
+      <span className="absolute left-0 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand-100 text-[11px] font-bold text-brand-700">
         {n}
       </span>
-      <p className="text-[11px] font-semibold text-ink-500">{label}</p>
+      <p className="text-xs font-semibold text-ink-500">{label}</p>
       <div className="mt-0.5 text-xs leading-relaxed text-ink-800">{children}</div>
     </div>
   );
@@ -50,7 +50,7 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
         <span className={`chip ${INTENT_TONE[trace.intent] ?? INTENT_TONE.simple}`}>
           {INTENT_LABEL[trace.intent] ?? trace.intent}
         </span>
-        <span className="text-[11px] text-ink-400">
+        <span className="text-xs text-ink-400">
           topK {trace.top_k} · {total} 候选 → {selectedCount} 入选
         </span>
         {noiseFiltered > 0 && (
@@ -61,7 +61,7 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
             噪声过滤 {noiseFiltered}
           </span>
         )}
-        <span className="ml-auto shrink-0 text-[11px] text-ink-400">{open ? "收起 ▲" : "展开 ▼"}</span>
+        <span className="ml-auto shrink-0 text-xs text-ink-400">{open ? "收起 ▲" : "展开 ▼"}</span>
       </button>
 
       {open && (
@@ -87,7 +87,7 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
               <Step n="4" label={`子查询分解（${trace.sub_queries.length}）`}>
                 <ol className="list-inside list-decimal space-y-0.5">
                   {trace.sub_queries.map((q, i) => (
-                    <li key={i} className="text-[11px] text-ink-700">
+                    <li key={i} className="text-xs text-ink-700">
                       {q}
                     </li>
                   ))}
@@ -105,7 +105,7 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
                       }}
                     />
                   </span>
-                  <span className="shrink-0 text-[11px] text-ink-500">
+                  <span className="shrink-0 text-xs text-ink-500">
                     {trace.evidence_tokens} / {trace.evidence_budget} tok
                   </span>
                 </div>
@@ -115,11 +115,11 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
 
           {/* 候选阶梯 */}
           <div>
-            <p className="mb-1.5 text-[11px] font-semibold text-ink-500">
+            <p className="mb-1.5 text-xs font-semibold text-ink-500">
               候选阶梯（召回排名 → RRF 融合 → 精排 → 入选）
             </p>
             <div className="max-h-64 overflow-auto scroll-thin rounded-lg border border-ink-200">
-              <table className="w-full text-[11px]">
+              <table className="w-full text-xs">
                 <thead className="sticky top-0 bg-ink-50 text-ink-500">
                   <tr>
                     <th className="px-1.5 py-1 text-left font-medium">#</th>
@@ -163,7 +163,7 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
                         <td className="px-1.5 py-1 text-right font-medium text-ink-800">
                           {c.rerank_score.toFixed(3)}
                           {gated ? (
-                            <span className="ml-1 text-[10px] font-normal text-rose-500">
+                            <span className="ml-1 text-[11px] font-normal text-rose-500">
                               ✕ 门控
                             </span>
                           ) : null}
@@ -181,7 +181,7 @@ export default function TracePanel({ trace }: { trace: RetrievalTrace }) {
                 </tbody>
               </table>
             </div>
-            <p className="mt-1 text-[10px] text-ink-400">
+            <p className="mt-1 text-[11px] text-ink-400">
               ✓ = 最终进入证据组装的块；— = 召回但被精排淘汰；✕ 门控 = 精排分低于置信门控阈值
               {gateThreshold > 0 ? `（${gateThreshold.toFixed(3)}）` : ""}
               ，被判为噪声直接丢弃，不会送进生成。排名越靠前说明该路召回越靠前。

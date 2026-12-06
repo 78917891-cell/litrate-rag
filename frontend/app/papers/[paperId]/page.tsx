@@ -69,8 +69,14 @@ export default function PaperDetailPage() {
   return (
     <div className="space-y-4">
       <div className="card flex flex-wrap items-center gap-3 p-4">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-50 to-brand-100 text-brand-600 ring-1 ring-inset ring-brand-100">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+            <path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+            <path d="M14 3v5h5M9 13h6M9 17h4" />
+          </svg>
+        </span>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-semibold text-ink-900">
+          <h1 className="truncate text-[17px] font-semibold tracking-tight text-ink-900">
             {truncate(paper.title, 120) || paper.paper_id}
           </h1>
           <p className="mt-0.5 truncate text-xs text-ink-500">

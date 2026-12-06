@@ -72,8 +72,8 @@ export default function ComparePage() {
               return (
                 <label
                   key={p.paper_id}
-                  className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2.5 transition ${
-                    active ? "border-brand-300 bg-brand-50/60" : "border-ink-200 bg-white hover:bg-ink-50"
+                  className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2.5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-pop ${
+                    active ? "border-brand-300 bg-brand-50/60" : "border-ink-200/70 bg-white hover:bg-ink-50"
                   }`}
                 >
                   <input

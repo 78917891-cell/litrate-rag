@@ -24,19 +24,19 @@ export default function ConflictCard({
       <div className="space-y-2">
         {conflicts.map((c) => (
           <div key={c.conflict_id} className="rounded-md bg-white/70 px-2.5 py-2">
-            <p className="text-[11px] font-medium text-amber-900">
-              <span className="mr-1.5 rounded bg-amber-200/70 px-1 py-0.5 text-[10px] font-bold text-amber-800">
+            <p className="text-xs font-medium text-amber-900">
+              <span className="mr-1.5 rounded bg-amber-200/70 px-1 py-0.5 text-xs font-bold text-amber-800">
                 {c.kind === "metric" ? "指标冲突" : "立场冲突"}
               </span>
               {c.topic}
             </p>
-            <p className="mt-1 text-[11px] leading-relaxed text-amber-900/80">{c.detail}</p>
+            <p className="mt-1 text-xs leading-relaxed text-amber-900/80">{c.detail}</p>
             <div className="mt-1.5 flex flex-wrap gap-1">
               {c.papers.map((p) => (
                 <button
                   key={`${p.paper_id}-${p.page}-${p.evidence_id}`}
                   onClick={() => onJump?.(p.paper_id, p.page)}
-                  className="rounded border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] text-amber-800 transition-colors hover:bg-amber-100"
+                  className="rounded border border-amber-300 bg-white px-1.5 py-0.5 text-xs text-amber-800 transition-colors hover:bg-amber-100"
                 >
                   {p.paper_title || p.paper_id} · p{p.page} ↗
                 </button>
@@ -45,7 +45,7 @@ export default function ConflictCard({
           </div>
         ))}
       </div>
-      <p className="mt-1.5 text-[10px] text-amber-700/70">
+      <p className="mt-1.5 text-xs text-amber-700/70">
         以上论文结论不一致，回答已并列呈现，未做静默融合
       </p>
     </div>

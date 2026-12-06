@@ -87,9 +87,12 @@ export default function BadCasePage() {
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {metrics.map((m) => (
-                <div key={m.label} className="rounded-lg border border-ink-200 bg-white p-3">
-                  <p className="text-[11px] text-ink-500">{m.label}</p>
-                  <p className={`text-xl font-semibold ${m.tone}`}>{m.value}</p>
+                <div key={m.label} className="stat-card card-hover">
+                  <p className="flex items-center justify-between gap-2 text-[11px] font-medium text-ink-500">
+                    {m.label}
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-400" />
+                  </p>
+                  <p className={`mt-2 text-[24px] font-semibold leading-tight tracking-tight ${m.tone}`}>{m.value}</p>
                 </div>
               ))}
             </div>
@@ -104,7 +107,7 @@ export default function BadCasePage() {
                       <button
                         key={type}
                         onClick={() => setFilter(filter === type ? "" : type)}
-                        className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
+                        className={`flex w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left shadow-sm transition ${
                           filter === type
                             ? "border-brand-300 bg-brand-50"
                             : "border-ink-200 bg-white hover:bg-ink-50"
@@ -149,7 +152,7 @@ export default function BadCasePage() {
               return (
                 <div
                   key={item.feedback_id}
-                  className="overflow-hidden rounded-lg border border-ink-200 bg-white"
+                  className="overflow-hidden rounded-2xl border border-ink-200/70 bg-white shadow-card"
                 >
                   <button
                     onClick={() => setOpen(expanded ? null : item.feedback_id)}

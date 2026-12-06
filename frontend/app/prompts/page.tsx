@@ -72,8 +72,8 @@ export default function PromptVersionsPage() {
               return (
                 <div
                   key={v.version}
-                  className={`rounded-xl border transition ${
-                    isCurrent ? "border-emerald-200 bg-emerald-50/40" : "border-ink-200 bg-white"
+                  className={`rounded-2xl border shadow-card transition hover:shadow-pop ${
+                    isCurrent ? "border-emerald-200 bg-emerald-50/40" : "border-ink-200/70 bg-white"
                   }`}
                 >
                   <button

@@ -140,6 +140,9 @@ function ChatInner() {
     const params = new URLSearchParams(window.location.search);
     const urlPaper = params.get("paper");
     const urlSession = params.get("session");
+    // 首页「试试这些问题」会把示例问题带进来，预填输入框，用户确认后即可发送
+    const urlQuestion = params.get("q");
+    if (urlQuestion) setInput(urlQuestion);
     load().then(() => {
       if (urlPaper) setSelected([urlPaper]);
       if (urlSession) void loadSession(urlSession);
@@ -398,7 +401,7 @@ function ChatInner() {
                   onClick={() => send(p.prompt, p.id)}
                   disabled={busy}
                   title={p.hint}
-                  className="group flex items-baseline justify-between gap-2 rounded-md border border-ink-200 bg-white px-2.5 py-1.5 text-left hover:border-brand-400 hover:bg-brand-50 disabled:opacity-50"
+                  className="group flex items-baseline justify-between gap-2 rounded-xl border border-ink-200/70 bg-white px-3 py-2 text-left transition hover:border-brand-300 hover:bg-brand-50/60 disabled:opacity-50"
                 >
                   <span className="text-[12px] font-medium text-ink-800 group-hover:text-brand-700">{p.label}</span>
                   <span className="shrink-0 text-[10px] text-ink-400">{p.hint}</span>
@@ -416,7 +419,7 @@ function ChatInner() {
                 key={q}
                 onClick={() => send(q)}
                 disabled={busy}
-                className="rounded-md bg-brand-50 px-2 py-1 text-[11px] text-brand-700 hover:bg-brand-100 disabled:opacity-50"
+                className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] text-brand-700 ring-1 ring-inset ring-brand-100 transition hover:bg-brand-100 disabled:opacity-50"
               >
                 {q}
               </button>
@@ -425,18 +428,21 @@ function ChatInner() {
         </div>
       </Card>
 
-      <Card padded={false} className="flex h-[calc(100vh-140px)] flex-col overflow-hidden print:h-auto print:overflow-visible">
-        <div className="flex items-center justify-between border-b border-ink-100 px-4 py-2 print:hidden">
-          <span className="text-xs font-semibold text-ink-800">研读对话</span>
+      <Card padded={false} className="flex min-h-[420px] flex-col overflow-hidden lg:h-[calc(100vh-140px)] print:h-auto print:overflow-visible">
+        <div className="flex items-center justify-between border-b border-ink-100 bg-gradient-to-r from-brand-50/70 to-white px-4 py-2.5 print:hidden">
+          <span className="flex items-center gap-2 text-xs font-semibold text-ink-800">
+            <span className="grid h-5 w-5 place-items-center rounded-md bg-gradient-to-br from-brand-500 to-brand-700 text-[10px] font-bold text-white">L</span>
+            研读对话
+          </span>
           <div className="relative">
             <button
               onClick={() => setExportOpen((v) => !v)}
-              className="rounded-md border border-ink-200 px-2.5 py-1 text-xs text-ink-700 hover:bg-ink-50"
+              className="rounded-lg border border-ink-200/70 bg-white px-2.5 py-1 text-xs font-medium text-ink-700 transition hover:border-brand-200 hover:bg-brand-50"
             >
               导出 ▾
             </button>
             {exportOpen && (
-              <div className="absolute right-0 z-20 mt-1 w-40 overflow-hidden rounded-lg border border-ink-200 bg-white shadow-lg">
+              <div className="absolute right-0 z-20 mt-1 w-40 overflow-hidden rounded-xl border border-ink-200/70 bg-white shadow-pop">
                 {(
                   [
                     { label: "Markdown (.md)", fn: exportMarkdown },
@@ -479,13 +485,22 @@ function ChatInner() {
             };
             return m.role === "user" ? (
               <div key={m.id} className="flex justify-end">
-                <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-brand-600 px-3.5 py-2.5 text-sm text-white">
+                <div
+                  className="max-w-[80%] rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed text-white shadow-float"
+                  style={{ backgroundImage: "var(--brand-gradient)" }}
+                >
                   {m.content}
                 </div>
               </div>
             ) : (
               <div key={m.id} className="animate-fadeUp">
-                <div className="rounded-xl border border-ink-200 bg-white p-4">
+                <div className="rounded-2xl border border-ink-200/70 border-l-[3px] border-l-brand-400 bg-white p-4 shadow-card">
+                  <div className="mb-2.5 flex items-center gap-1.5 border-b border-ink-100 pb-2">
+                    <span className="grid h-5 w-5 place-items-center rounded-md bg-gradient-to-br from-brand-500 to-brand-700 text-[10px] font-bold text-white">
+                      L
+                    </span>
+                    <span className="text-[11px] font-semibold text-ink-600">Literag · 带引用回答</span>
+                  </div>
                   {m.rewritten && m.rewritten !== "" && (
                     <p className="mb-2 truncate text-[11px] text-ink-500">
                       改写查询：{m.rewritten}
@@ -529,7 +544,7 @@ function ChatInner() {
           })}
         </div>
 
-        <div className="border-t border-ink-200 p-3 print:hidden">
+        <div className="border-t border-ink-200/70 bg-ink-50/60 p-3.5 print:hidden">
           {error && <ErrorBar message={error} onRetry={load} />}
           <form
             onSubmit={(e) => {
@@ -567,7 +582,7 @@ function ChatInner() {
         </div>
       </Card>
 
-      <Card className="h-fit max-h-[calc(100vh-140px)] overflow-auto scroll-thin print:hidden">
+      <Card className="h-fit overflow-auto scroll-thin lg:max-h-[calc(100vh-140px)] print:hidden">
         <SectionTitle
           title="证据与链路"
           hint="回答右侧的编号标签对应这里的证据块"

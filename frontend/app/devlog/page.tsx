@@ -123,7 +123,7 @@ export default function DevLogPage() {
                 {items.map((item) => {
                   const expanded = open === item.id;
                   return (
-                    <div key={item.id} className="rounded-lg border border-ink-200 bg-white">
+                    <div key={item.id} className="overflow-hidden rounded-xl border border-ink-200/70 bg-white shadow-card transition hover:border-brand-200">
                       <button
                         onClick={() => setOpen(expanded ? null : item.id)}
                         className="flex w-full items-center gap-3 px-3 py-2 text-left"
