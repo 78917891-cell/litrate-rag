@@ -44,7 +44,7 @@
 21. **Bad Case 错误类型标注与复盘面板**：点踩必须选错误类型（幻觉/引用/图表/数值/其他），面板按类型聚合分布并可点选过滤，直接反哺 Prompt 迭代
 22. **术语词典**：54 条中英查询扩展词表 + 论文级缩写抽取（`Vision Transformer (ViT)` 这类定义与裸用缩写都能捕到）+ 数学符号释义；纯规则实现，降级模式下同样可用
 23. **Prompt 版本管理页**：每个版本记录「上一版暴露的问题 → 本版改动」，当前版本号直接读代码常量，杜绝文档与代码不一致
-24. **轻量缓存与增量入库**：按文件内容 sha256 去重，重复上传秒级返回 `reused`；解析结果按 hash 落盘缓存
+24. **轻量缓存与增量入库**：按文件内容 sha256 去重，重复上传秒级返回 `reused`（解析中也能去重，`failed` 才允许重传）；解析结果按 hash 落盘缓存
 
 ---
 
@@ -76,7 +76,7 @@
 | 加密 / 损坏 / 扫描版 PDF | 类型化 `PaperParseError`（HTTP 422），消息可操作：「PDF 已加密：请先用阅读器去除密码后再上传」「未检测到文本层，可能是扫描版/图片型 PDF，请先用 OCR 工具处理」等；论文状态落 `failed` 并展示原因，不阻塞其他论文 |
 | 大 PDF 解析挂死 | `asyncio.wait_for` 超时控制（默认 900s，可配），超时报可读错误 |
 | MinerU 解析失败 / 未安装 | 自动回退 PyMuPDF 轻量解析（`parser_fallback` 日志留痕） |
-| 重复上传同一篇论文 | 上传时按内容 sha256 去重：库里已有且 `ready` 直接复用（0.2s 返回 `reused=true`）；解析结果按内容 hash 落盘缓存，删了再传也秒级恢复 |
+| 重复上传同一篇论文 | 上传时按内容 sha256 去重：库里已有且非 `failed` 即复用（0.2s 返回 `reused=true`，中间态如实返回当前状态供前端继续轮询）；`failed` 允许重传以便重试；解析结果按内容 hash 落盘缓存，删了再传也秒级恢复 |
 | 证据过长撑爆模型上下文 | `EVIDENCE_TOKEN_BUDGET`（默认 3200 tokens）按相关性从尾部截断，并在 Prompt 中显式告知「另有 N 条证据被省略」，防止模型推测未给出的内容 |
 | 批量上传 / 并发请求 | 入库管线 `asyncio.Lock` 串行化；SQLite 线程本地连接 + WAL + busy_timeout；Qdrant 写操作 `wait=True` 保证落盘可见 |
 | Qdrant 客户端版本差异 | 检索同时兼容 `query_points()`（新版）与 `search()`（旧版）两种 API，换环境不改代码 |
@@ -145,7 +145,7 @@
 │   ├── components/             # 上传、卡片、大纲、证据卡、轨迹面板、Markdown 渲染等
 │   └── lib/                    # 类型契约、API 客户端、SSE 客户端
 ├── docs/                       # PROMPT_LOG.md（演进日志）、申报文档、演示脚本
-├── scripts/                    # sync_prompt_log.py（文档 → 前端模块同步）
+├── scripts/                    # 当前交付工作区已移除；历史脚本见 5.5.7（make_sample_pdf / sync_prompt_log）
 ├── docker-compose.yml          # 一键起 Qdrant（可选 full profile 起全栈）
 ├── requirements.txt            # 根级依赖清单（与 backend/requirements.txt 同步）
 ├── .env.example                # 环境变量样例
@@ -157,7 +157,7 @@
 `backend/` 根目录的五个文件对应「PDF 解析 → 入库 → 检索 → 生成 → 服务」五步，
 每个都能独立执行，方便逐段验证链路、也方便答辩现场单独演示某一步。
 **它们是入口而非实现**——真正的逻辑在 `app/` 包里，入口只做装配与打印，避免两套实现漂移
-（有 `tests/test_cli_entries.py` 13 项测试锁住入口与实现的契约）。
+（有 `tests/test_cli_entries.py` 14 项测试锁住入口与实现的契约）。
 
 ```bash
 cd backend
@@ -181,6 +181,281 @@ python main.py --port 8000                                  #    启动服务
 
 > ⚠ 跑 ②③④ 前请先停掉正在运行的 uvicorn：Qdrant 本地文件模式不支持多进程，
 > 端口被占时会静默降级成内存库。入口脚本会显式告警（不会悄悄给假结果）。
+
+---
+
+## 5.5 10 分钟极速复现指南（比赛要求 2.2 · 复现性声明与重现指南）
+
+> **【醒目提示 · 先读这段】本机无 GPU / 无 API Key 也能完整跑通降级链路。**
+> 不需要 Docker、不需要下载模型、不需要任何密钥：`PDF_PARSER=auto` 自动回退 PyMuPDF，
+> `EMBED_PROVIDER=auto` 落到哈希向量，`RERANK_PROVIDER=auto` 走 RRF 直通，
+> `LLM_API_KEY` 留空即启用 stub 生成（回答明确标注「检索证据原文摘录，非大模型生成」），
+> 降级状态一路显示到前端「降级模式」徽章，绝不伪装成模型输出。
+> 有 Key / 有 GPU 时只需补 `LLM_API_KEY` 或装可选包，其余配置无需改动。
+
+**复现性声明**：下列命令与配置均取自仓库现有文件（`backend/requirements.txt`、`frontend/package.json`、
+`backend/.env.example`、`frontend/.env.local.example`）与第 7 节接口清单；
+所有「已知缺失项」在 5.5.7 如实列出，不含当前工作区不存在的脚本。
+
+### 5.5.1 环境版本矩阵
+
+| 组件 | 版本 / 模式 | 说明 |
+| --- | --- | --- |
+| Python | 3.11+（推荐 3.11 / 3.12；本机检出 3.13.14） | `python --version`；无需 CUDA，降级链路纯 CPU |
+| Node.js | 20.x LTS（本机检出 22.22.2） | `node --version`；npm 随 Node 安装 |
+| 后端依赖 | `backend/requirements.txt`（9 个核心包） | 见 5.5.2；无 GPU 时跳过全部可选包 |
+| 前端依赖 | Next 14.2.35 / React 18.3.1（锁定版本） | 见 5.5.2，`npm install` 按 lock 文件安装 |
+| Qdrant | `qdrant-client` 本地文件模式（`QDRANT_MODE=local`） | 数据落 `data/`，**免 Docker** |
+| Docker（可选） | Docker Engine + Docker Compose | 仅当想用独立 Qdrant（6333/6334）或全栈时使用，见第 6 节 |
+| 磁盘 / 网络 | 约 1 GB；首次装依赖需联网 | 装完后降级链路可完全离线运行 |
+
+### 5.5.2 依赖清单
+
+后端核心依赖（`backend/requirements.txt` 中标注「核心（必须）」的 **9 个**包，根级 `requirements.txt` 与之同步）：
+
+```bash
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+pydantic-settings>=2.3
+httpx>=0.27
+python-multipart>=0.0.9
+python-dotenv>=1.0
+pymupdf>=1.24
+qdrant-client>=1.9
+```
+
+> 核心包共 **9** 个（已按 `backend/requirements.txt` 逐条核对）；评测/单测另需 `pip install pytest`，
+> 它未列入 `requirements.txt`。
+
+前端锁定版本（`frontend/package.json`）：
+
+| 包 | 版本 | 用途 |
+| --- | --- | --- |
+| `next` | 14.2.35 | App Router 框架（启动脚本已固定 `next dev -p 3000`） |
+| `react` | 18.3.1 | UI 运行时（`react-dom` 同为 18.3.1） |
+| `typescript` | 5.5.4 | 类型检查（`npm run typecheck`） |
+| `tailwindcss` | 3.4.7 | 样式 |
+| `katex` | 0.19.0 | 公式渲染 |
+
+其余传递/工具依赖（`@types/*`、`postcss 8.4.40`、`autoprefixer 10.4.19` 等）以 `frontend/package.json` 与 `package-lock.json` 为准。
+
+可选增强（有 NVIDIA GPU 时才装；对应 `requirements.txt` 中被注释的可选段）：
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu121
+pip install FlagEmbedding
+pip install "magic-pdf[full]" && mineru-models-download
+```
+
+### 5.5.3 环境变量模板（直接复制，无真实密钥）
+
+在仓库根目录执行。后端 `backend/.env`：
+
+```bash
+cat > backend/.env <<'EOF'
+# ---- 服务 ----
+APP_ENV=dev
+LOG_LEVEL=INFO
+API_PREFIX=/api/v1
+HOST=127.0.0.1
+PORT=8000
+CORS_ORIGINS=["http://localhost:3000","http://127.0.0.1:3000"]
+
+# ---- 存储（留空 = 仓库根 data/）----
+DATA_DIR=
+MAX_UPLOAD_MB=80
+
+# ---- 解析 / 模型：auto + 空 Key = 自动降级 ----
+PDF_PARSER=auto
+MINERU_BIN=magic-pdf
+EMBED_PROVIDER=auto
+EMBED_MODEL=BAAI/bge-m3
+EMBED_DIM=1024
+EMBED_DEVICE=cuda
+RERANK_PROVIDER=auto
+RERANK_MODEL=BAAI/bge-reranker-v2-m3
+RERANK_DEVICE=cuda
+LLM_PROVIDER=auto
+LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+LLM_API_KEY=
+LLM_MODEL=qwen-plus
+VLM_MODEL=qwen2.5-vl-72b-instruct
+REQUEST_TIMEOUT_S=90
+LLM_MAX_RETRIES=4
+
+# ---- 向量库：本地文件模式，免 Docker ----
+QDRANT_MODE=local
+QDRANT_URL=
+
+# ---- 检索参数 ----
+TOP_K_DENSE=30
+TOP_K_SPARSE=30
+RRF_K=60
+RERANK_TOP_K=6
+EVIDENCE_TOKEN_BUDGET=3200
+EVIDENCE_CONFIDENCE_GATE=0.10
+EOF
+```
+
+前端 `frontend/.env.local`（一行）：
+
+```bash
+cat > frontend/.env.local <<'EOF'
+NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000/api/v1
+EOF
+```
+
+> `LLM_API_KEY=` 留空即降级；`DATA_DIR=` 留空默认仓库根 `data/`；`QDRANT_MODE=local` 免 Docker；
+> `CORS_ORIGINS` 只放行 3000（见 5.5.5）。想强制纯离线、连云端超时都不等，把上面三项改成
+> `EMBED_PROVIDER=hash`、`RERANK_PROVIDER=none`、`LLM_PROVIDER=stub`（均为 `backend/app/core/config.py` 的合法取值）。
+> 模板只含占位符，与 `backend/.env.example` 对齐；真实密钥只放本机 `.env`，不要提交。
+
+### 5.5.4 10 分钟分步命令
+
+**步骤 0 · 准备（约 1 分钟）**
+
+```bash
+# 默认已在仓库根目录（README.md 所在目录）
+python --version          # 期望 3.11+
+node --version            # 期望 20.x
+# 依次粘贴 5.5.3 的两个 heredoc
+test -f backend/.env && test -f frontend/.env.local && echo "环境文件 OK"
+```
+
+验收：两个版本号正常输出，最后打印 `环境文件 OK`。
+
+**步骤 1 · 后端（约 3 分钟）**
+
+```bash
+cd backend
+python -m pip install -r requirements.txt pytest   # pytest 用于步骤 4 验收
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+验收：终端出现 `Application startup complete`，访问 `http://127.0.0.1:8000/docs` 能看到 OpenAPI 页面。
+
+**步骤 2 · 前端（约 3 分钟）**
+
+另开一个终端，回到仓库根目录：
+
+```bash
+cd frontend
+npm install
+# 旧 .next 改名移走，不要删除（见 5.5.5 关键坑 4）
+if [ -d .next ]; then mv .next ".next.bak.$(date +%Y%m%d%H%M%S)"; fi
+npx next dev -p 3000      # 等价 npm run dev；package.json 已固定 -p 3000
+```
+
+验收：终端出现 `Ready - http://localhost:3000`，浏览器打开后看到「论文库」页与顶部「降级模式」徽章。
+
+**步骤 3 · 用已有样本验证（约 2 分钟）**
+
+样本 PDF 已在本工作区 `data/samples/` 提供（见 5.5.7 的 git 忽略说明），无需生成。
+在步骤 1 的后端终端按 Ctrl+C 停掉 uvicorn，然后**回到仓库根目录**执行
+（若仍在 `backend/`，先 `cd ..`）：
+
+```bash
+# Qdrant 本地模式单进程锁：入库期间不要有第二个服务进程
+cd backend
+ls ../data/samples/*.pdf                      # 应列出 3 个样本
+python ingest.py ../data/samples/*.pdf        # 入库：解析 → 分块 → 向量 + BM25
+python -m app.cli info                        # 查看运行时能力与降级状态
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000   # 重启服务
+```
+
+验收：`ingest.py` 每条打印 `status=ready`；`python -m app.cli info` 打印 `papers`（≥2）及 `embedder` / `llm` 的降级名。
+
+**步骤 4 · 验收（约 1 分钟）**
+
+执行 5.5.6 的完整验收清单与端到端 curl 命令。
+
+> 耗时为正常网络 / 有依赖缓存时的估计；首次 `npm install` 较慢时，可把步骤 1 与步骤 2 放在两个终端并行执行。
+
+### 5.5.5 关键坑（照做可避开现场故障）
+
+1. **CORS 只放行 3000，前端必须 `next dev -p 3000`（不要 3100）。**
+   `backend/.env` 的 `CORS_ORIGINS=["http://localhost:3000","http://127.0.0.1:3000"]`，
+   `npm run dev` 在 `package.json` 中已固定为 `next dev -p 3000`。改成 3100 会被预检拦截，
+   现象是前端报网络错误而后端日志没有请求记录。若必须换端口，同步改 `CORS_ORIGINS` 并重启 uvicorn。
+
+2. **从仓库根目录启动 uvicorn 必须加 `--app-dir backend`。**
+   否则 `uvicorn app.main:app` 会报 `ModuleNotFoundError: No module named 'app'`：
+   ```bash
+   python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+   ```
+   注意此时 `Settings` 从当前工作目录读 `.env`，需先 `cp backend/.env .env`；
+   本指南步骤 1 采用 `cd backend` 后启动，可省略 `--app-dir` 且只需 `backend/.env` 一份。
+
+3. **跑 CLI 入库前先停 uvicorn。**
+   Qdrant 本地文件模式是单进程锁；第二个进程会静默降级成内存库，出现「入库成功但下次查不到」。
+   在 `python ingest.py` / `python -m app.cli ingest` 之前先 `Ctrl+C` 停服务，入库完再重启。
+   若看到「向量库降级为内存模式」告警，说明已踩坑，按提示停掉其他 Python 服务进程后重试。
+
+4. **旧 `.next` 改名移走，不要删除。**
+   本机安全删除保护可能拦截 `.next` 的递归删除（`rm -rf .next`）。启动前端前执行
+   `mv .next ".next.bak.$(date +%Y%m%d%H%M%S)"` 即可；`.next/` 已在 `.gitignore`，备份不影响提交。
+
+### 5.5.6 验收清单
+
+后端接口（应全部返回 JSON；无 Key 时 `system/capabilities` 的 `degraded` 为 `"True"`，
+`prompt_version` 为 `v1.3`）：
+
+```bash
+curl -s http://127.0.0.1:8000/api/v1/system/capabilities | python -m json.tool
+curl -s http://127.0.0.1:8000/api/v1/papers               | python -m json.tool
+curl -s http://127.0.0.1:8000/api/v1/prompts/current      | python -m json.tool   # 期望 version = "v1.3"
+```
+
+前端 8 个导航页（应全部 200）：
+
+```bash
+for p in / /chat /compare /projects /feedback /eval /prompts /devlog; do
+  printf "%-12s %s\n" "$p" "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3000$p")"
+done
+```
+
+单测（README 既有记录 `301 passed`；另有 1 项条件跳过来自 `backend/tests/test_projects.py:183`，
+即样本论文不足 2 篇时 `pytest.skip`，不是失败）。以下命令从仓库根目录执行：
+
+```bash
+cd backend && python -m pytest tests/ -q
+```
+
+端到端联调（`scripts/smoke_e2e.py` 当前不存在，见 5.5.7；以下 curl 覆盖其中最核心的 6 类冒烟检查：
+能力 / 列表 / 问答 / SSE / 对比 / 文件字节）：
+
+```bash
+PID=$(curl -s http://127.0.0.1:8000/api/v1/papers | python -c 'import sys,json; print(json.load(sys.stdin)[0]["paper_id"])')
+IDS=$(curl -s http://127.0.0.1:8000/api/v1/papers | python -c 'import sys,json; print(",".join("\"%s\"" % p["paper_id"] for p in json.load(sys.stdin)[:2]))')
+
+curl -s -o /dev/null -w 'file %{http_code} %{content_type}\n' "http://127.0.0.1:8000/api/v1/papers/$PID/file"
+curl -s -X POST http://127.0.0.1:8000/api/v1/chat/query \
+  -H 'Content-Type: application/json' \
+  -d "{\"question\":\"这篇论文的核心创新点是什么？\",\"paper_ids\":[\"$PID\"]}" | python -m json.tool
+curl -N -s -X POST http://127.0.0.1:8000/api/v1/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d "{\"question\":\"Figure 3 说明了什么结论？\",\"paper_ids\":[\"$PID\"]}" | head -20
+curl -s -X POST http://127.0.0.1:8000/api/v1/compare \
+  -H 'Content-Type: application/json' \
+  -d "{\"paper_ids\":[$IDS]}" | python -m json.tool
+```
+
+验收点：问答响应含 `citations` / `evidences`；SSE 依次出现 `event: meta` / `delta` / `done`；
+对比响应含 `columns` / `rows`；文件接口返回 `application/pdf`。
+
+### 5.5.7 已知工作区差异（如实标注）
+
+| 项 | 状态 | 复现时如何处理 |
+| --- | --- | --- |
+| `data/samples/msva.pdf`、`msva2.pdf`、`smoke_e2e.pdf` | **在当前交付工作区已提供**，无需生成；但 `.gitignore` 排除 `data/` 与 `*.pdf`，它们**不在 git 版本库** | 干净 clone 若没有这三个文件，请从交付包拷贝，或自行准备 2~3 篇 PDF；不要以为 `git clone` 一定带来样本 |
+| `scripts/make_sample_pdf.py` | 当前工作区缺失（`git status` 标记 `D`）；历史提交 `f1bbf96` 中有 | 不要运行；样本 PDF 已提供。确需生成时：`git checkout f1bbf96 -- scripts/make_sample_pdf.py` |
+| `scripts/sync_prompt_log.py` | 当前工作区缺失（`git status` 标记 `D`）；历史提交 `f1bbf96` 中有 | 不影响复现；如需重新生成前端日志模块：`git checkout f1bbf96 -- scripts/sync_prompt_log.py` |
+| `scripts/smoke_e2e.py` | **当前工作区与仓库全部 8 个 git 提交中均不存在**（`git log --all -- scripts/smoke_e2e.py` 无输出），无法 `git checkout` 恢复；README 8.2.5 保留的是其设计描述 | 按 5.5.6 的 curl 端到端命令，或按第 7 节接口清单手动验收 |
+| `backend/scripts/evaluate.py` | 存在 | 评测报告用此脚本，见 8.2 |
+| `demo/*.mp4`（演示视频源文件） | 在工作区提供，但 `.gitignore` 已排除，不在 git 版本库 | 按赛事要求交的是公开视频平台链接（见 9.2），本地 MP4 无需入库；干净 clone 不含视频属正常 |
+
+> 当前生效 Prompt 版本为 **`v1.3`**（代码常量 `backend/app/pipelines/prompts.py:11`），以 `/api/v1/prompts/current` 返回值为准。
 
 ---
 
@@ -251,6 +526,11 @@ python scripts/make_sample_pdf.py data/samples/msva2.pdf --title "Token Merging 
 生成的合成论文含 4 页、2 张柱状图（真实嵌入的位图）、2 个表格与 1 个带希腊字母的公式行，
 足够把「上传 → 解析 → 图表问答 → 横向对比」整条链路跑通。真实顶会 PDF 直接替换即可。
 
+> **当前工作区状态（如实标注）**：`scripts/make_sample_pdf.py` 已缺失（`git status` 标记 `D`），
+> 上面两条命令目前无法直接执行；但 `data/samples/msva.pdf`、`msva2.pdf`、`smoke_e2e.pdf`
+> 三份样本已在本工作区提供，无需生成，直接用于复现即可（注意它们被 `.gitignore` 排除，
+> 不在 git 版本库中，详见 5.5.7）。
+
 ---
 
 ## 7. 接口清单
@@ -292,10 +572,10 @@ python scripts/make_sample_pdf.py data/samples/msva2.pdf --title "Token Merging 
 
 ## 8. 测试与评测
 
-### 8.1 单元测试（pytest，276 个用例）
+### 8.1 单元测试（pytest，301 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q        # 254 passed
+cd backend && python -m pytest tests/ -q        # 301 passed
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -303,7 +583,8 @@ BM25 分词与打分、RRF 融合、多篇均衡、证据预算两级裁剪（�
 **置信门控噪声过滤**、引用解析、降级组装、重试策略、查询扩展词典、**术语缩写抽取**、
 元数据抽取（会议 / 年份 / 作者 26 条规则）、论文仓储过滤与通配符转义、
 **对比维度抽取与指标差值（含并列判定）**、**研读项目 CRUD 与批注级联**、
-**内容哈希去重**、Prompt 版本一致性、图片分辨率自适应缩放、评测指标函数本身、评测题库完整性。
+**内容哈希去重**、Prompt 版本一致性、图片分辨率自适应缩放、评测指标函数本身、评测题库完整性、
+**五个流水线入口的契约（`test_cli_entries.py`）**、**文档读取接口的白名单与路径穿越防护（`test_docs_report.py`）**。
 
 ### 8.2 检索与生成评测（Naive vs 改进版）
 
@@ -316,9 +597,32 @@ cd backend && python scripts/evaluate.py        # 输出 docs/EVAL_REPORT.md
 Faithfulness（句子级证据支撑）、引用准确率、数值保真率。Naive 基线 = 仅稠密召回 Top-3。
 
 **当前结果（降级模式，见 `docs/EVAL_REPORT.md`）**：Recall@6 从 0.775 → **1.000**（+29%），
-nDCG@6 从 0.638 → 0.888（+39%），引用准确率 1.000，数值保真率 0.908。
+nDCG@6 从 0.638 → 0.888（+39%），引用准确率 1.000，数值保真率 0.887。
 评测还直接推动了三个真实修复（公式符号词典、多篇结果均衡、中英双语查询扩展），
 详见报告第 6 节「评测驱动的改进记录」。
+
+### 8.2.5 端到端联调冒烟（对着真实服务跑，不是 TestClient）
+
+```bash
+# 前置：uvicorn 已在 127.0.0.1:8000 起好
+# 注意：此期间不要并发跑 CLI 入库，Qdrant 本地模式是单进程锁
+python scripts/smoke_e2e.py
+```
+
+对着**正在运行的服务**发真实 HTTP 请求，覆盖 10 组 **36 项**断言：健康检查与降级检测、
+CORS 预检、multipart 上传、轮询入库、列表与元数据、版面元素抽取、**图片字节与魔数校验**、
+**SSE 分帧（meta/delta/done）**、引用溯源、对比、Prompt、评测报告、删除清理。
+
+用真实服务而非 pytest TestClient，是因为有些问题只有在这儿才暴露：CORS 响应头、
+SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
+
+> **当前工作区状态（如实标注）**：`scripts/smoke_e2e.py` 当前缺失，且不在仓库任何 git 提交中
+> （`git log --all -- scripts/smoke_e2e.py` 无输出），无法用 `git checkout` 恢复。
+> 上面的 `python scripts/smoke_e2e.py` 目前不能直接执行；请改用 5.5.6 的 curl 端到端命令，
+> 或按第 7 节接口清单手动验收。以下保留该脚本的设计意图与历史价值。
+
+> 这个脚本在第 27 轮联调时揪出一个真 bug：论文解析期间的重复上传会新建第二篇
+> 并跑第二遍完整 ingest（根因是去重条件只认 `status == "ready"`）。详见 `docs/PROMPT_LOG.md` 6.11。
 
 ### 8.3 功能测试用例（准备 2~3 篇带图表的 CV/ML 顶会论文）
 
@@ -349,10 +653,38 @@ nDCG@6 从 0.638 → 0.888（+39%），引用准确率 1.000，数值保真率 0
 - [x] `docs/DEMO_SCRIPT.md` —— 演示视频脚本
 - [x] `docs/EVAL_REPORT.md` —— 评测报告（20 题 / Naive vs 改进版 / 评测驱动改进记录）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明
-- [x] `答辩PPT/答辩PPT.pptx` —— 8 页学术风答辩演示（封面 / 痛点 / 架构 / 创新点矩阵 / 演示流程 / 评测对比 / Vibe Coding 特色 / 局限与展望）
-- [x] 单元测试 255 个（pytest）
+- [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
+- [x] 单元测试 301 个（pytest）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
-- [ ] 演示视频（建议 3~5 分钟，脚本已备好）
+- [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
+  - 旧版 `demo/Literag演示视频.mp4`（1280×720 / 4 分 08 秒）保留作迭代对照，不满足 2.3 的 1080p / 5–8 分钟 / ≥2 分钟 AI 协同要求，不建议作为比赛提交版本。
+- [x] `docs/技术文档.pdf` —— 系统技术文档（PDF / 25 页，≤30 页）：意图控制策略、Prompt 模板全解与 v1.0→v1.3 演进、上下文组装与 Token 预算、架构设计、五条流水线端到端数据流、降级矩阵、可复现性论证、局限与诚实性声明；中文无乱码。
+- [x] `docs/PROMPT_HISTORY_SNAPSHOT.md` —— Prompt 版本历史快照（928 行 / 5 条核心功能迭代链，含逐字提问、AI 修改建议与引导修复 Bug 的过程），与代码常量 `PROMPT_VERSION = v1.3` 对齐；采用 L1 逐字 Prompt / L2 逐字用户指令 / L3 事后总结三级证据分级，明确不伪造逐轮对话。
+
+### 9.1 赛事要求 2.1 / 2.2 / 2.3 交付物对照
+
+| 赛事要求 | 对应交付物 | 状态 |
+| --- | --- | --- |
+| 2.1 代码仓库 Public / Gitee 或向评委开放评审权限 | 本地仓库当前**无远程地址**，提交前需推送至 Gitee Public 或开放评审权限 | 待操作 |
+| 2.1 细粒度 Git 提交日志，禁止一次性 `initial commit` 包含全部功能 | `git log` 现有 8 个按模块划分的提交 + `v1.0.0` / `v1.1.0` 两个 tag；工作区 56 处改动尚未提交，需按模块拆分提交 | 待操作 |
+| 2.1 AI 对话历史导出的 Prompt 历史快照，≥3 个核心功能迭代的完整 Prompt 链 | `docs/PROMPT_HISTORY_SNAPSHOT.md`：5 条链，含提问原文 / AI 修改建议 / 引导修复 Bug 过程，L1/L2/L3 证据分级 | 已完成 |
+| 2.2 `README.md` 含「10 分钟极速复现指南」、完整环境配置、依赖清单、环境变量模板 | 本文 §5.5（版本矩阵、requirements 清单、`.env` / `.env.local` 模板、5 步命令、验收清单） | 已完成 |
+| 2.3 演示视频 5–8 分钟 / MP4 / 1080p | `demo/Literag演示视频_1080p.mp4`：466.5 秒 / 1920×1080 / H.264 + AAC | 已完成 |
+| 2.3 视频含 ≥2 分钟「AI 协同过程复现展示」 | 同一视频 229.2s～453.3s，共 224.1 秒（3.73 分钟） | 已完成 |
+| 2.3 技术文档 PDF、≤30 页，重点阐述意图控制策略 / 架构设计 / 可复现性论证 | `docs/技术文档.pdf`：25 页，第 2 / 6 / 9 章分别对应三项重点 | 已完成 |
+
+> 关于「待操作」两项：仓库公开性需由提交者提供 Gitee/GitHub 地址或在平台侧开放权限；工作区未提交改动可按模块拆成多个细粒度提交，但会改变仓库历史状态，需先确认后再执行。其余交付物均可直接按上表路径核对。
+
+### 9.2 赛事提交系统「6. 作品介绍文档 / 7. 演示视频地址」对应文件
+
+- **6. 作品介绍文档（最多上传 1 个文件、单文件 ≤100MB）**：`docs/作品介绍文档.pdf` —— 单个 PDF，16 页 / 3.00MB，逐条对应 7 项要求成章：
+  (1) 项目详情及使用方式；(2) 项目亮点；(3) AI 测试技术落地使用情况概述；(4) 项目中的关键技术；
+  (5) 项目相关的图片（12 张 1920×1080 真实界面截图，已嵌入 PDF）；
+  (6) 是否发表过或获奖（如实写明：未公开发表、未获奖）；
+  (7) 是否基于其他项目优化（如实写明：独立开发，仅使用 Qdrant / BGE / Next.js 等开源组件）。
+  内容取自 `README.md`、`docs/申报文档.md`、`docs/技术文档.pdf`、`docs/PROMPT_HISTORY_SNAPSHOT.md`、`docs/EVAL_REPORT.md`。HTML 源文件为工作区 `作品介绍文档.html`。
+- **7. 演示视频地址**：提交来源是 `demo/Literag演示视频_1080p.mp4`（14.6MB / 7:46 / 1080p）。
+  按赛事要求，此项**交的是 B 站 / 抖音等公开平台的视频链接**（形如 `https://...`），不得提交百度网盘或夸克网盘链接，也不能只交本地文件；请先把该 MP4 上传至公开视频平台，再把链接填入此栏。
 
 ---
 

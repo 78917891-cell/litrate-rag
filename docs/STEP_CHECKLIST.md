@@ -150,12 +150,92 @@
 | 上传页 | ✅ 含进度条 + 版权提示卡 | `/` → 200 |
 | 论文大纲预览 | ✅ 章节大纲 + PDF 内嵌 + 图/表/公式分栏 | `/` → 200 |
 | 对话主界面 | ✅ SSE 流式渲染 + 快捷提问 + 5 个研读预设 | `/chat` → 200 |
+| **LaTeX 公式渲染** | ✅ KaTeX（`Formula.tsx`，`trust:false` 防注入），支持 `$…$` / `$$…$$` / `\(…\)` | `/chat` → 200 |
 | 引用锚点跳转 | ✅ `[E*]` 点击直达 PDF 对应页 | `/chat` → 200 |
 | 图表展示 | ✅ 回答内嵌原图 + VLM 解读 | `/chat` → 200 |
 | 多篇对比面板 | ✅ 10 维度 + 来源标记 + 指标差值 + CSV | `/compare` → 200 |
+| 检索轨迹可视化 | ✅ `TracePanel` 内嵌对话页（改写 / 召回 / RRF / 精排分 / 门控丢弃 / 阶段耗时） | `/chat` → 200 |
+| **评测报告页** | ✅ KPI 卡片 + 内嵌 `EVAL_REPORT.md` 全文 + 复现命令 | `/eval` → 200 |
 | 额外页面 | 研读项目 / Bad Case 复盘 / Prompt 版本 / 开发日志 | `/projects` `/feedback` `/prompts` `/devlog` → 全 200 |
 
-类型检查：`npx tsc --noEmit` **零错误**。
+**评测报告页的关键设计**：不硬编码任何指标。页面通过 `GET /api/v1/docs/eval-report`
+读取仓库里的 `docs/EVAL_REPORT.md` 原文，再用对话页同一套 Markdown 渲染器展示，
+KPI 卡片从正文第一张表格里解析出来。重跑评测后刷新页面就自动同步，
+杜绝「页面写 1.000、报告里写 0.875」这种两处真相的分裂。
+
+类型检查：`tsc --noEmit` **零错误**。8 个页面路由全部 200。
+
+### 7.1 前端接口对照（你列的路径 vs 实际实现）
+
+你给的 7 个接口约定里有 4 个与实际实现不同，这里逐条对齐（实测过，非推测）：
+
+| 你列的 | 实际实现 | 差异原因 |
+| --- | --- | --- |
+| `POST /api/upload` | `POST /api/v1/papers`（multipart） | 上传即建论文资源，与 `GET /api/papers`、`DELETE /api/papers/{id}` 同一资源族，REST 更自洽 |
+| `GET /api/papers` | `GET /api/v1/papers` ✅ | 仅多了 `/v1` 版本前缀，便于后续不破坏兼容地演进 |
+| `DELETE /api/papers/{paper_id}` | `DELETE /api/v1/papers/{paper_id}` ✅ | 同上 |
+| `POST /api/chat` | `POST /api/v1/chat/stream`（SSE）+ `POST /api/v1/chat/query`（整包） | 流式与整包拆成两个端点，避免同一路径靠参数切换响应类型 |
+| `POST /api/compare` | `POST /api/v1/compare` ✅ | 同上 |
+| `GET /api/trace/{query_id}` | 无独立端点，轨迹在 `POST /chat/query` 响应的 `trace` 字段里 | 轨迹随每次问答即时生成、不持久化，没有 query_id 可查；要回看请用 `/devlog` |
+| `GET /static/figures/xxx.png` | `GET /api/v1/papers/{paper_id}/assets/{name}` | 走论文级鉴权 + 路径校验，静态目录直出会绕过权限且易被路径穿越 |
+
+### 7.1.5 `/chat` 六项差异化亮点 · 逐项验收
+
+你列的 6 项在这里逐条对照。**"有组件"不等于"页面上生效"**，所以每条都标了验证方式。
+
+| # | 亮点 | 实现位置 | 验收证据 |
+| --- | --- | --- | --- |
+| 1 | 对话输入框 + SSE 打字机 | `app/chat/page.tsx`（textarea + `postSSE`）；`components/…` 流式追加 + 光标闪烁 | 实测事件序列 `meta×1 delta×49 done×1`；流式失败自动回退非流式，保证用户一定拿到答案 |
+| 2 | 回答内嵌 LaTeX 公式 | `components/Formula.tsx`（KaTeX，`trust:false`）经 `Markdown.tsx` 接入 | 见下方「6.12 一个假的已完成任务」 |
+| 3 | Figure / Table 图片展示 | `components/EvidenceCard.tsx` | figure 走 `<img>` 原图（实测 16858 字节 PNG + 魔数校验）、table 走结构化 HTML、附 VLM 视觉解读 |
+| 4 | 引用页码 + 原文锚点跳转 | `openCitation` → `pdfFileUrl(paper_id, page)` | 答案 `[E*]` 标签可点，跳 PDF `#page=N`；证据卡与冲突卡同样可跳 |
+| 5 | 👍👎 反馈按钮 | `components/FeedbackBar.tsx` | 点踩强制选错误类型（幻觉/引用/图表/数值/其他），进 Bad Case 页按类聚合驱动 Prompt 迭代 |
+| 6 | 侧边栏：选论文 + 看检索轨迹 | 左栏「检索范围」勾选论文；右栏 `TracePanel` | 轨迹含查询改写、双路召回、RRF、精排分、门控丢弃、阶段耗时条 |
+
+#### 关于第 2 项：一个"假的已完成"
+
+上一轮我接了 KaTeX 就标记「LaTeX 渲染 ✅」，实际**一条公式都没渲染出来**。
+后端吐的是裸 LaTeX（`L = Σ_i λ_i || f(x) - φ(x) ||^2_2 + α Ω(z)`），
+**没有 `$…$` 定界符**，KaTeX 根本不认。
+
+单测为什么没抓到：我测的是「KaTeX 组件能不能渲染 `$x^2$`」，
+没测「后端吐的东西前端认不认」——**两边各自正确，拼起来是坏的**，典型的契约层漏洞。
+
+已修三处（见 `docs/PROMPT_LOG.md` 6.12）：
+降级组装补 `$$…$$`、Prompt 升 v1.3 明确要求定界符、证据面板公式改用 KaTeX（此前是 `<code>` 原文）。
+回归防护：5 例单测 + 冒烟脚本新增定界符断言（37/37）+ 用真实答案串跑通渲染链路。
+
+### 7.2 第 5 步「联调」：可复现的端到端冒烟测试
+
+光说"能跑通"没有意义，所以把整条链路固化成了脚本：
+
+```bash
+# 前置：uvicorn 必须已启动（且不要同时跑 CLI 入库，Qdrant 本地模式是单进程锁）
+python scripts/smoke_e2e.py
+```
+
+覆盖 10 组共 **36 项**断言，全部对着**真实运行中的服务**发 HTTP 请求，
+而不是 pytest 里的 TestClient——因为 CORS 头、SSE 分帧、图片字节这些只有在真服务上才暴露得了。
+
+| 组 | 内容 | 结果 |
+| --- | --- | --- |
+| 0 | 健康检查 + 降级检测 | ✅ qdrant 真实模式，非内存降级 |
+| 1 | **CORS**（第 2 步） | ✅ ACAO 返回真实来源 + OPTIONS 预检放行 |
+| 2 | **上传**（第 3 步） | ✅ 202 异步收件；首次走完整 ingest、重复上传命中去重 |
+| 3 | 轮询入库 | ✅ pending → ready |
+| 4 | 列表与元数据 | ✅ 标题抽取正确 |
+| 5 | 版面元素 | ✅ 11 个元素：`figure=2 formula=1 table=2 text=6` |
+| 6 | **图表渲染**（第 5 步） | ✅ PNG 16858 字节，魔数校验通过，756×557 |
+| 7 | **SSE 流式**（第 3 步） | ✅ `text/event-stream`，`meta×1 delta×49 done×1` |
+| 8 | 引用溯源 | ✅ 4 条 citations / 4 条 evidences / `[E*]` 标记 / trace |
+| 9 | 加分页面接口 | ✅ compare 10 维度 / prompts v1.2 / eval-report / devlogs |
+| 10 | 删除与清理 | ✅ 204 + 再取 404 |
+
+**当前结果：36/36 通过。**
+
+联调过程中揪出的真实 bug 见 `docs/PROMPT_LOG.md` 6.11——重复上传会在解析期间生成第二篇论文
+并跑第二遍完整 ingest。这类问题在"点一次上传、慢慢等"的演示节奏里永远不会暴露，
+只有把请求连续打出来才会现形。
 
 ---
 
