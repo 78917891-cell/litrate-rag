@@ -19,9 +19,14 @@ TABLE_NO_RE = re.compile(r"(?:table|tab\.?|表)\s*(\d+[a-zA-Z]?)", re.I)
 # 正文里出现的图/表/公式引用锚点：用于"问某张图时联动正文分析句 + 原图 + caption"三件套召回。
 # 普通论文 RAG 只召回 caption，会漏掉正文对这张图的分析句子（如 "As shown in Fig.3 ..."），回答不完整。
 REF_ANCHOR_RE = re.compile(
-    r"(?:figure|fig\.?|图)\s*(\d+[a-zA-Z]?)|"
-    r"(?:table|tab\.?|表)\s*(\d+[a-zA-Z]?)|"
-    r"(?:eq\.?(?:uation)?|公式)\s*(\d+[a-zA-Z]?)",
+    r"(?:figure|fig\.?|图)\s*(?P<fig_no>\d+[a-zA-Z]?)|"
+    r"(?:table|tab\.?|表)\s*(?P<table_no>\d+[a-zA-Z]?)|"
+    r"(?:eq\.?(?:uation)?|公式)\s*(?P<eq_no>\d+[a-zA-Z]?)|"
+    # 章节锚点：Sec.4.2 / §4.2 / 第 4.2 节 / 第 3 章
+    r"(?:section|sec\.?|§)\s*(?P<sec_en>\d+(?:\.\d+)*)|"
+    r"第\s*(?P<sec_cn>\d+(?:\.\d+)*)\s*(?:节|章)|"
+    # 附录锚点：Appendix A / App.B / 附录 C
+    r"(?:appendix|app\.?|附录)\s*(?P<app_no>[A-Za-z]\b|\d+(?:\.\d+)*)",
     re.I,
 )
 
@@ -82,19 +87,24 @@ def _symbol_glossary(text: str) -> str:
 
 
 def _extract_anchors(text: str) -> list[str]:
-    """抽取正文里的图/表/公式引用锚点，归一化为 fig3 / table2 / eq4 形式。
+    """抽取正文里的图/表/公式/章节/附录引用锚点，归一化为 fig3 / table2 / eq4 / sec4.2 / appA 形式。
 
-    检索时若用户问"Figure 3"，这些锚点用来把"正文分析句 + 原图 + caption"
-    三件套联动召回（普通论文 RAG 只召回 caption，会漏掉正文对图的分析句）。
+    检索时若用户问"Figure 3"或"Sec.4.2"，这些锚点用来把引用句与被引用元素
+    联动召回（普通论文 RAG 只召回 caption 或孤立段落，会漏掉正文分析句）。
     """
     out: list[str] = []
     for m in REF_ANCHOR_RE.finditer(text or ""):
-        if m.group(1):
-            out.append(f"fig{m.group(1)}")
-        elif m.group(2):
-            out.append(f"table{m.group(2)}")
-        elif m.group(3):
-            out.append(f"eq{m.group(3)}")
+        if m.group("fig_no"):
+            out.append(f"fig{m.group('fig_no')}")
+        elif m.group("table_no"):
+            out.append(f"table{m.group('table_no')}")
+        elif m.group("eq_no"):
+            out.append(f"eq{m.group('eq_no')}")
+        elif m.group("sec_en") or m.group("sec_cn"):
+            no = m.group("sec_en") or m.group("sec_cn")
+            out.append(f"sec{no}")
+        elif m.group("app_no"):
+            out.append(f"app{m.group('app_no').lower()}")
     seen: set[str] = set()
     res: list[str] = []
     for a in out:

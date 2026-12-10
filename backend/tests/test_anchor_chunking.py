@@ -38,6 +38,16 @@ def test_extract_anchors_supports_chinese_and_dots():
     assert "table1" in _extract_anchors("Table 1 给出")
 
 
+def test_extract_anchors_supports_sections_and_appendix():
+    text = "见 Sec.4.2 与 §5.1、第 3 章；Appendix A 和附录 B 给出细节。"
+    anchors = _extract_anchors(text)
+    assert "sec4.2" in anchors
+    assert "sec5.1" in anchors
+    assert "sec3" in anchors
+    assert "appa" in anchors
+    assert "appb" in anchors
+
+
 def test_extract_anchors_dedup_preserves_order():
     out = _extract_anchors("Figure 3 and Fig. 3 and figure 3")
     assert out == ["fig3"]

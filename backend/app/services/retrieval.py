@@ -22,24 +22,31 @@ MMR_TEXT_CHARS = 600
 
 # 查询里出现的图/表/公式引用：用来触发"正文分析句 + 原图 + caption"三件套联动召回
 _ANCHOR_Q_RE = re.compile(
-    r"(?:figure|fig\.?|图)\s*(\d+[a-zA-Z]?)|"
-    r"(?:table|tab\.?|表)\s*(\d+[a-zA-Z]?)|"
-    r"(?:eq(?:uation)?|公式)\s*(\d+[a-zA-Z]?)",
+    r"(?:figure|fig\.?|图)\s*(?P<fig_no>\d+[a-zA-Z]?)|"
+    r"(?:table|tab\.?|表)\s*(?P<table_no>\d+[a-zA-Z]?)|"
+    r"(?:eq(?:uation)?|公式)\s*(?P<eq_no>\d+[a-zA-Z]?)|"
+    r"(?:section|sec\.?|§)\s*(?P<sec_en>\d+(?:\.\d+)*)|"
+    r"第\s*(?P<sec_cn>\d+(?:\.\d+)*)\s*(?:节|章)|"
+    r"(?:appendix|app\.?|附录)\s*(?P<app_no>[A-Za-z]\b|\d+(?:\.\d+)*)",
     re.I,
 )
 
 
 def _detect_anchor(query: str):
-    """从问题中识别图/表/公式编号引用，如 'Figure 3' / '表 2' / 'Eq.4'。"""
+    """从问题中识别图/表/公式/章节/附录引用，如 'Figure 3' / 'Sec.4.2' / '附录 A'。"""
     m = _ANCHOR_Q_RE.search(query or "")
     if not m:
         return None
-    if m.group(1):
-        return ("fig", m.group(1))
-    if m.group(2):
-        return ("table", m.group(2))
-    if m.group(3):
-        return ("eq", m.group(3))
+    if m.group("fig_no"):
+        return ("fig", m.group("fig_no"))
+    if m.group("table_no"):
+        return ("table", m.group("table_no"))
+    if m.group("eq_no"):
+        return ("eq", m.group("eq_no"))
+    if m.group("sec_en") or m.group("sec_cn"):
+        return ("sec", m.group("sec_en") or m.group("sec_cn"))
+    if m.group("app_no"):
+        return ("app", m.group("app_no").lower())
     return None
 
 
@@ -48,7 +55,11 @@ def _anchor_surface(kind: str, number: str) -> str:
         return f"figure {number} fig {number}"
     if kind == "table":
         return f"table {number}"
-    return f"equation {number} formula {number}"
+    if kind == "eq":
+        return f"equation {number} formula {number}"
+    if kind == "sec":
+        return f"section {number} sec {number} 第{number}节 章节{number}"
+    return f"appendix {number} app {number} 附录{number}"
 
 
 def _boost_anchor(
@@ -72,6 +83,13 @@ def _boost_anchor(
                 hit = True
             if kind == "table" and chunk.table_no == number:
                 hit = True
+            # 章节/附录没有独立的编号字段：用 ref_anchors 或 section_path 中的编号匹配
+            if kind == "sec" and chunk.section_path:
+                if re.search(rf"(?<!\d){re.escape(number)}(?!\d)", chunk.section_path):
+                    hit = True
+            if kind == "app" and chunk.section_path:
+                if re.search(rf"(?<![A-Za-z]){re.escape(number)}(?![A-Za-z])", chunk.section_path, re.I):
+                    hit = True
         boosted.append((cid, score + (0.25 if hit else 0.0)))
     return sorted(boosted, key=lambda x: x[1], reverse=True)
 
