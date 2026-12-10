@@ -408,11 +408,41 @@ if existing is not None and existing.status != PaperStatus.failed:
 
 ---
 
+## 6.13 借鉴 DeepTutor 后的工程补强（第 29 轮 · 2026-12-10）
+
+这一轮不是改 Prompt，而是补「让评测结果可信」的基础设施。DeepTutor 值得借鉴的是索引身份、
+指标口径和报告对比；GraphRAG / Agent Loop / Skills-MCP 对本项目过重，明确不照搬。
+
+1. **Embedding 身份绑定**：旧实现只校验维度，hash(1024) ↔ bge_m3(1024) 或不同 1024 维模型切换会
+   静默查错集合。现在 `Embedder.identity()` 生成 `provider:model:dim`，容器装配时传给向量库；
+   Qdrant 用固定 UUID 元数据点存身份，身份/维度不一致时重建。旧索引没有元数据时只补写，不误删数据。
+   元数据点不进入检索结果、不计入文档数，查询多取 1 条防止挤掉真实召回。
+
+2. **检索指标补齐**：DeepTutor `kb eval` 用 Precision@k / MRR@k / Hit@k 描述检索质量，
+   Literag 原来只有 Recall@k 与 nDCG@k，无法区分「找到了」和「排得靠前」。三项指标已接入
+   `evaluate.py` 总体表、逐题字段与控制台输出；期望值在单测中手工核算，不引用被测常量。
+
+3. **eval-diff**：评测的价值在于版本间可比，但当前验收机缺 `qdrant-client` / `pymupdf`，
+   端到端跑分跑不起来。新增 `scripts/eval_diff.py` 只解析两份 `evaluate.py` 产出的 Markdown 报告，
+   支持 `@k` 归一化、Naive/改进版拆分、逐题变化、题集增删、阈值过滤和 CI 退步退出码。
+   这样即使没有模型和向量库，也能对比已有报告，不伪造新分数。
+
+同期还把 GitHub 标杆项目的两个轻量思路落地到检索链路：CrossEncoder 候选拼入论文标题/章节/父块首句；
+复杂题按方法/实验/公式/贡献/局限生成最多 2 个查询视角，独立召回后按名次 RRF 融合。
+Passthrough reranker 按位置算分，简单问题不触发多查询，降级链路不受影响。
+
+**验证**：一键验收 4/4 通过；完整 pytest 338 passed / 1 skipped；`tsc --noEmit` exit 0；
+`eval_diff.py` 用现有报告自比 0 退步。端到端 `evaluate.py` 仍受依赖限制，未重跑、未补造数字。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）
 - [x] ~~评测集 + 指标 + Naive 对比~~ —— 已完成（docs/EVAL_REPORT.md，Recall@6 0.775 → 1.000）
-- [x] ~~单元测试~~ —— 已完成（296 个用例）
+- [x] ~~单元测试~~ —— 已完成（338 个用例，另 1 项环境相关 skip）
+- [x] ~~Embedding 身份绑定 / 检索指标补齐 / eval-diff~~ —— 已完成（见 6.13）
+- [x] ~~上下文增强精排 / 多查询视角融合~~ —— 已完成（见 6.13）
 - [x] ~~多轮会话持久化~~ —— 已完成（SQLite 落库 + 研读项目聚合）
 - [x] ~~研读项目 / Bad Case 复盘 / Prompt 版本管理 / 术语词典~~ —— 已完成（见 6.8）
 - [ ] Agentic RAG：证据充分性判断 + 证据不足**主动**二次检索（当前门控只做"丢弃噪声"，还没做"补召回"）

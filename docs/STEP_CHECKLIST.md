@@ -2,7 +2,8 @@
 
 > 目的：把「从零搭 RAG 主管线」的九步清单，逐条映射到仓库里已经存在的实现，
 > 并标明每条的**验证方式**——不能只说"有"，要能当场验。
-> 生成日期：2026-10-20 ｜ 结论：**九步全部已实现，无需重写**；仅剩 3 项待补（见第 10 节）。
+> 生成日期：2026-10-20 ｜ 最后复核：2026-12-10 ｜ 结论：**九步全部已实现，无需重写**；
+> 历史实录保留原文，复核中发现的陈旧值在本行附近就地更正；当前遗留项见第 10 节。
 
 ---
 
@@ -24,8 +25,8 @@
 | 新建项目文件夹 | ✅ 仓库根 `Literag`（backend/ + frontend/ + docs/ + data/） | `ls` |
 | `requirements.txt` | ✅ `backend/requirements.txt`（核心） + 根目录同名同步版 | `cat backend/requirements.txt` |
 | mineru | ✅ 已支持并自动探测，未安装则降级 PyMuPDF | `PDF_PARSER=auto`；`app/adapters/pdf_parser.py:764` 分支 |
-| qdrant-client | ✅ 已安装并使用 | `data/qdrant/` 内有真实 collection |
-| sentence-transformers（BGE-M3） | ✅ 已支持，探测顺序 FlagEmbedding → sentence-transformers | `app/adapters/embedding.py:51` |
+| qdrant-client | ✅ 代码已接入；当前验收机缺该依赖，向量库降级为内存模式 | 有依赖的机器在 `data/qdrant/` 内有真实 collection；验收脚本会如实报降级 |
+| sentence-transformers（BGE-M3） | ✅ 已支持，探测顺序 FlagEmbedding → sentence-transformers；索引绑定 `provider:model:dim` 身份 | `app/adapters/embedding.py` 的 `identity()`；`app/repositories/vector_repo.py` |
 | FlagEmbedding（BGE-Reranker） | ✅ 已支持 | `app/adapters/reranker.py:43` |
 | fastapi / uvicorn / python-dotenv | ✅ 均在核心依赖里 | 服务实际运行中 |
 | rank-bm25 | ⚠️ 改为自研 BM25（`app/repositories/bm25_repo.py`），中文需 unigram+bigram 分词，通用库不满足 | `tests/test_eval_metrics.py` 等覆盖 |
@@ -110,7 +111,7 @@
 | 组装证据（含 LaTeX / 表格 / 图片路径） | ✅ 证据块自带来源头，图证据追加 VLM 视觉解读段 | `app/services/generation.py` |
 | 调用 Qwen-VL | ✅ OpenAI 兼容协议，`VLM_MODEL=qwen2.5-vl-72b-instruct` | `app/adapters/llm.py` |
 | SSE 流式输出 | ✅ `POST /api/v1/chat/stream` | `app/api/routes/chat.py:81` |
-| 引用校验：区分原文结论 / 模型推断 | ✅ 输出被约束成四段：结论 / 细节展开 / **推断（非原文）** / 证据不足说明 | `app/pipelines/prompts.py`（`PROMPT_VERSION="v1.2"`） |
+| 引用校验：区分原文结论 / 模型推断 | ✅ 输出被约束成四段：结论 / 细节展开 / **推断（非原文）** / 证据不足说明；公式强制 `$$…$$` / `$…$` 定界符 | `app/pipelines/prompts.py`（`PROMPT_VERSION="v1.3"`，以代码常量为准） |
 
 ---
 
@@ -228,7 +229,7 @@ python scripts/smoke_e2e.py
 | 6 | **图表渲染**（第 5 步） | ✅ PNG 16858 字节，魔数校验通过，756×557 |
 | 7 | **SSE 流式**（第 3 步） | ✅ `text/event-stream`，`meta×1 delta×49 done×1` |
 | 8 | 引用溯源 | ✅ 4 条 citations / 4 条 evidences / `[E*]` 标记 / trace |
-| 9 | 加分页面接口 | ✅ compare 10 维度 / prompts v1.2 / eval-report / devlogs |
+| 9 | 加分页面接口 | ✅ compare 10 维度 / prompts v1.3 / eval-report / devlogs |
 | 10 | 删除与清理 | ✅ 204 + 再取 404 |
 
 **当前结果：36/36 通过。**
@@ -244,11 +245,13 @@ python scripts/smoke_e2e.py
 | 项目 | 现状 |
 | --- | --- |
 | 评测脚本 | ✅ `backend/scripts/evaluate.py`（注意在 `backend/scripts/` 而非根目录 `scripts/`） |
+| 报告对比 | ✅ `backend/scripts/eval_diff.py`，只解析 Markdown 报告，无需模型/Qdrant |
 | 评测集 | ✅ `backend/tests/eval_set.json`，20 题四类（普通/图表/公式/跨论文） |
-| 报告 | ✅ `docs/EVAL_REPORT.md`，本次重新生成（真实跑分，非模板） |
+| 报告 | ✅ `docs/EVAL_REPORT.md`，跑分来自上次可运行环境（真实跑分，非模板）；当前环境缺依赖未重跑 |
 | Naive vs 改进版 | ✅ Naive = 仅稠密召回 Top-3（模拟最常见学生实现） |
+| 指标套件 | ✅ Recall@k / Precision@k / nDCG@k / MRR@k / Hit@k + Faithfulness / Answer Relevancy / 引用准确率 / 数值保真率 |
 
-**本次重跑结果**：
+**历史跑分（保留原文，非本环境重跑）**：
 
 | 指标 | Naive RAG | 改进版 | 变化 |
 | --- | --- | --- | --- |
@@ -257,6 +260,10 @@ python scripts/smoke_e2e.py
 | Faithfulness | — | 0.766 | 降级模式口径 |
 | 引用准确率 | — | **1.000** | — |
 | 数值保真率 | — | 0.887 | — |
+
+> 2026-12-10 复核：新增的 Precision@k / MRR@k / Hit@k / Answer Relevancy 已写入 `evaluate.py` 报告模板与单测，
+> 但当前验收机缺 `qdrant-client` / `pymupdf`，没有重跑端到端评测，也没有补造这些指标的数值。
+> 如需看前后差异，用 `eval_diff.py` 对比两份已有报告即可。
 
 > 跑评测前**必须先停 uvicorn**：Qdrant 本地文件模式不支持多进程，否则会静默降级成空内存库
 > （脚本内置守卫会显式报错，不会给出假数字）。
@@ -270,23 +277,24 @@ python scripts/smoke_e2e.py
 | SQLite：对话历史 | ✅ `chat_repo.py` / `sessions.py` |
 | SQLite：点赞踩反馈 | ✅ `feedback_repo.py`，含错误类型（证据缺失/引用错误/数值不实/答非所问/过度推断） |
 | SQLite：bad case 记录 | ✅ `GET /api/v1/chat/feedback/bad-cases` + `/feedback` 复盘页 |
-| README.md | ✅ 已到 v1.1（功能清单 24 项 / 接口清单 / 测试用例） |
+| README.md | ✅ 已到 v1.2（功能清单 28 项 / 接口清单 / 一键验收 / 测试用例 338） |
 | .gitignore | ✅ 已忽略 `.env`、`data/`、`node_modules` 等 |
-| git 规范提交 | ✅ 5 个语义化提交 + `v1.0.0` / `v1.1.0` 标签，`docs/GIT_CONVENTIONS.md` 有约定 |
+| git 规范提交 | ✅ 按语义拆分提交 + `v1.0.0` / `v1.1.0` / `v1.2.0` 标签，`docs/GIT_CONVENTIONS.md` 有约定 |
 | 申报书 | ✅ `docs/申报文档.md`（创新点 2.1/2.2/2.3 + 六环闭环表） |
 | 答辩 PPT | ✅ `答辩PPT/答辩PPT.pptx`，8 页（第 5/6/8 页已更新为闭环叙事） |
 | Prompt 演进日志 | ✅ `docs/PROMPT_LOG.md`（含真实踩坑与被否决的实验） |
-| **Demo 录屏** | ❌ **未做** —— 唯一确实缺失的材料 |
+| **Demo 录屏** | ✅ 比赛版 1080p / 7:46 / 含 3.73 分钟 AI 协同展示，见 `demo/Literag演示视频_1080p.mp4` 与 `docs/DEMO_SCRIPT.md` |
 
 ---
 
-## 10. 真正还缺的三件事
+## 10. 当前遗留项（2026-12-10 复核）
 
-1. **Demo 录屏**（第 9 步唯一缺项）
-   建议 3 分钟脚本：`docs/DEMO_SCRIPT.md` 已存在，可直接照着录。
+1. ~~**Demo 录屏**~~ —— 已完成：比赛版 1080p / 7:46，AI 协同段 224.1 秒，见 `docs/DEMO_SCRIPT.md`。
 2. **真实模型模式跑一遍**
-   本机无 GPU + 无 API Key，当前是降级链路。换机器装 `sentence-transformers` / `FlagEmbedding` /
-   `magic-pdf`，填 `LLM_API_KEY`，无需改代码即可切到 BGE-M3 + BGE-Reranker + Qwen-VL，
-   届时 Faithfulness 应从"证据组装上限"口径升级为真实模型口径。
+   当前验收机无 GPU / API Key，且缺 `qdrant-client` / `pymupdf`，是降级链路。换机器装
+   `sentence-transformers` / `FlagEmbedding` / `magic-pdf`，填 `LLM_API_KEY`，无需改代码即可切到
+   BGE-M3 + BGE-Reranker + Qwen-VL；届时 Faithfulness 应从"证据组装上限"口径升级为真实模型口径。
 3. **评测集扩到 50 题**
    20 题的分题型差异还不具备统计显著性，已列入 Future Work。
+4. **公开视频链接与仓库公开性**
+   本地材料齐备，但赛事提交链接与仓库评审权限需作者在平台侧操作，本地无法代填。

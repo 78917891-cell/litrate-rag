@@ -45,6 +45,10 @@
 22. **术语词典**：54 条中英查询扩展词表 + 论文级缩写抽取（`Vision Transformer (ViT)` 这类定义与裸用缩写都能捕到）+ 数学符号释义；纯规则实现，降级模式下同样可用
 23. **Prompt 版本管理页**：每个版本记录「上一版暴露的问题 → 本版改动」，当前版本号直接读代码常量，杜绝文档与代码不一致
 24. **轻量缓存与增量入库**：按文件内容 sha256 去重，重复上传秒级返回 `reused`（解析中也能去重，`failed` 才允许重传）；解析结果按 hash 落盘缓存
+25. **上下文增强精排**：CrossEncoder 候选文档拼接论文标题、章节路径与父块首句，复杂题精排不再只看孤立片段；降级 reranker 按位置算分，链路零影响
+26. **多查询视角融合**（纯规则、可降级）：复杂题按方法/实验/公式/贡献/局限生成最多 2 个检索视角，独立稠密召回后按名次 RRF 融合，简单问题不触发
+27. **Embedding 身份绑定**：向量集合记录 `provider:model:dim` 身份，同维度换模型会重建集合；旧索引无身份元数据时只补写不删数据，避免静默查错向量空间
+28. **评测与报告对比**：检索指标补齐 Precision@k / MRR@k / Hit@k，生成侧补 Answer Relevancy；`eval-diff` 只对比两份评测报告，无模型环境也能看前后变化
 
 ---
 
@@ -80,6 +84,7 @@
 | 证据过长撑爆模型上下文 | `EVIDENCE_TOKEN_BUDGET`（默认 3200 tokens）按相关性从尾部截断，并在 Prompt 中显式告知「另有 N 条证据被省略」，防止模型推测未给出的内容 |
 | 批量上传 / 并发请求 | 入库管线 `asyncio.Lock` 串行化；SQLite 线程本地连接 + WAL + busy_timeout；Qdrant 写操作 `wait=True` 保证落盘可见 |
 | Qdrant 客户端版本差异 | 检索同时兼容 `query_points()`（新版）与 `search()`（旧版）两种 API，换环境不改代码 |
+| 换 Embedding 模型但维度相同 | 索引绑定 `provider:model:dim` 身份；身份不一致自动重建，旧索引无身份元数据时只补写不误删数据 |
 | 服务重启 | BM25 索引启动时从 SQLite 重建；向量与解析缓存在磁盘，重启不丢 |
 
 ---
@@ -92,14 +97,16 @@
   ├─ 0. 查询意图路由（简单 / 复杂 / 对比）→ 自适应 topK 与证据 token 预算
   │
   ├─ 1. 中英双语查询扩展（中文提问 × 英文论文库的跨语言桥接，词条命中记入阶段详情）
+  │     └─ 复杂题追加最多 2 个多查询视角（方法/实验/公式/贡献/局限），简单题不触发
   │
   ├─ 2. 双路召回：稠密向量(BGE-M3 → Qdrant)  +  BM25(术语/指标/图号 精确命中)
   │
-  ├─ 3. RRF 融合（k=60）
+  ├─ 3. RRF 融合（k=60）；多查询视角独立召回后按名次再融合一次并截断回 TOP_K_DENSE
   │
   ├─ 4. 多篇均衡：按论文轮询交织，防止内容相近的论文霸榜（跨论文对比题关键）
   │
-  ├─ 5. BGE-Reranker 精排 → Top K 证据（K 由意图路由决定）
+  ├─ 5. 上下文增强 BGE-Reranker 精排 → Top K 证据（K 由意图路由决定）
+  │     └─ 候选文档拼入论文标题、章节路径与父块首句；Passthrough 降级按位置算分
   │
   ├─ 6. 证据组装：文本块 + 父块上下文 + 表格 HTML + 公式 LaTeX + 符号释义
   │        └─ 若证据是插图 → 加载原图送 Qwen2.5-VL 做视觉解读
@@ -122,6 +129,10 @@
 │   ├── generation.py           # ④ 生成入口（Qwen-VL + 引用校验 + SSE 流式）
 │   ├── main.py                 # ⑤ 服务总入口（一键起 / --list-routes）
 │   ├── runtime.py              # 入口共用：加载 .env、造容器、降级告警
+│   ├── scripts/
+│   │   ├── evaluate.py         # 离线评测：Naive vs 改进版，输出 docs/EVAL_REPORT.md
+│   │   ├── eval_diff.py        # 报告对比：不重跑模型也能看前后指标变化
+│   │   └── verify.py           # 一键验收：pytest + tsc + CLI info + eval-diff 自比
 │   └── app/
 │       ├── main.py             # 装配：中间件 / 路由 / 全局错误处理 / 生命周期
 │       ├── core/               # 配置校验、类型化错误、结构化日志、中间件
@@ -518,18 +529,17 @@ docker compose --profile full up -d   # Qdrant + 后端 + 前端
 
 ### 没有真实论文时的自测样本
 
+当前工作区**不再提供** `scripts/make_sample_pdf.py` 生成脚本，请勿尝试调用它。
+直接使用随工作区提供的现成样本：
+
 ```bash
-python scripts/make_sample_pdf.py data/samples/msva.pdf
-python scripts/make_sample_pdf.py data/samples/msva2.pdf --title "Token Merging for Efficient Dense Prediction"
+python -m app.cli ingest data/samples/msva.pdf data/samples/msva2.pdf
+python -m app.cli ask "Figure 3 说明了什么结论？"
 ```
 
-生成的合成论文含 4 页、2 张柱状图（真实嵌入的位图）、2 个表格与 1 个带希腊字母的公式行，
-足够把「上传 → 解析 → 图表问答 → 横向对比」整条链路跑通。真实顶会 PDF 直接替换即可。
-
-> **当前工作区状态（如实标注）**：`scripts/make_sample_pdf.py` 已缺失（`git status` 标记 `D`），
-> 上面两条命令目前无法直接执行；但 `data/samples/msva.pdf`、`msva2.pdf`、`smoke_e2e.pdf`
-> 三份样本已在本工作区提供，无需生成，直接用于复现即可（注意它们被 `.gitignore` 排除，
-> 不在 git 版本库中，详见 5.5.7）。
+`data/samples/msva.pdf`、`msva2.pdf`、`smoke_e2e.pdf` 三份样本已在本工作区提供，
+包含图表与公式，足够把「上传 → 解析 → 图表问答 → 横向对比」整条链路跑通。
+注意它们被 `.gitignore` 排除，不在 git 版本库中（详见 5.5.7）；换机器复现时需自行准备任意 PDF。
 
 ---
 
@@ -572,10 +582,20 @@ python scripts/make_sample_pdf.py data/samples/msva2.pdf --title "Token Merging 
 
 ## 8. 测试与评测
 
-### 8.1 单元测试（pytest，301 个用例）
+### 8.0 一键验收
 
 ```bash
-cd backend && python -m pytest tests/ -q        # 301 passed
+python backend/scripts/verify.py              # 仓库根目录执行；也可在 backend/ 下跑 scripts/verify.py
+python backend/scripts/verify.py --only pytest,tsc
+```
+
+依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
+单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
+
+### 8.1 单元测试（pytest，338 个用例）
+
+```bash
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 338 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -584,22 +604,33 @@ BM25 分词与打分、RRF 融合、多篇均衡、证据预算两级裁剪（�
 元数据抽取（会议 / 年份 / 作者 26 条规则）、论文仓储过滤与通配符转义、
 **对比维度抽取与指标差值（含并列判定）**、**研读项目 CRUD 与批注级联**、
 **内容哈希去重**、Prompt 版本一致性、图片分辨率自适应缩放、评测指标函数本身、评测题库完整性、
-**五个流水线入口的契约（`test_cli_entries.py`）**、**文档读取接口的白名单与路径穿越防护（`test_docs_report.py`）**。
+**五个流水线入口的契约（`test_cli_entries.py`）**、**文档读取接口的白名单与路径穿越防护（`test_docs_report.py`）**、
+**上下文增强精排 / 多查询视角 / RRF 多视角融合（`test_rag_optimizations.py`）**、
+**Precision@k / MRR@k / Hit@k / Answer Relevancy（`test_eval_metrics.py`）**、
+**Embedding 身份绑定与元数据点隔离（`test_vector_identity.py`）**、
+**eval-diff 解析、退步判定与 CI 退出码（`test_eval_diff.py`）**、
+**一键验收阶段完整性与失败汇总（`test_verify_release.py`）**。
 
 ### 8.2 检索与生成评测（Naive vs 改进版）
 
 ```bash
-cd backend && python scripts/evaluate.py        # 输出 docs/EVAL_REPORT.md
+cd backend && python scripts/evaluate.py               # 输出 docs/EVAL_REPORT.md
+cd backend && python scripts/eval_diff.py ../docs/EVAL_REPORT.md ../docs/EVAL_REPORT.new.md --output ../docs/EVAL_DIFF.md
 ```
 
 自建 20 题评测集（`backend/tests/eval_set.json`）：普通问答 / 图表问答 / 公式问答 / 跨论文对比各 5 题，
-每题标注期望证据（论文 + 元素类型 + 页码/图号 + 关键词）。指标：Recall@k、nDCG@k、
-Faithfulness（句子级证据支撑）、引用准确率、数值保真率。Naive 基线 = 仅稠密召回 Top-3。
+每题标注期望证据（论文 + 元素类型 + 页码/图号 + 关键词）。检索指标：Recall@k、Precision@k、
+nDCG@k、MRR@k、Hit@k；生成指标：Faithfulness（句子级证据支撑）、Answer Relevancy（切题率）、
+引用准确率、数值保真率。Naive 基线 = 仅稠密召回 Top-3。
 
-**当前结果（降级模式，见 `docs/EVAL_REPORT.md`）**：Recall@6 从 0.775 → **1.000**（+29%），
+**历史结果（降级模式，见 `docs/EVAL_REPORT.md`）**：Recall@6 从 0.775 → **1.000**（+29%），
 nDCG@6 从 0.638 → 0.888（+39%），引用准确率 1.000，数值保真率 0.887。
-评测还直接推动了三个真实修复（公式符号词典、多篇结果均衡、中英双语查询扩展），
-详见报告第 6 节「评测驱动的改进记录」。
+该报告的跑分来自上次可运行环境；当前验收机缺 `qdrant-client` / `pymupdf`，**未重跑、未伪造新分数**，
+新增指标的定义已写入报告第 4 节。评测还直接推动了三个真实修复（公式符号词典、多篇结果均衡、
+中英双语查询扩展），详见报告第 6 节「评测驱动的改进记录」。
+
+`eval-diff` 只解析两份 Markdown 报告，不依赖向量库或模型；支持 `@k` 归一化、
+Naive/改进版拆分、逐题变化、题集增删、阈值过滤和 `--fail-on-regression` CI 退出码。
 
 ### 8.2.5 端到端联调冒烟（对着真实服务跑，不是 TestClient）
 
@@ -651,10 +682,12 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `docs/PROMPT_LOG.md` —— Prompt 演进日志（含失败尝试与修法）
 - [x] `docs/申报文档.md` —— 选题理由 / 创新点 / 技术路线
 - [x] `docs/DEMO_SCRIPT.md` —— 演示视频脚本
-- [x] `docs/EVAL_REPORT.md` —— 评测报告（20 题 / Naive vs 改进版 / 评测驱动改进记录）
-- [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明
+- [x] `docs/EVAL_REPORT.md` —— 评测报告（20 题 / Naive vs 改进版 / 评测驱动改进记录 / 新增指标口径）
+- [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
+- [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 301 个（pytest）
+- [x] 单元测试 338 个（pytest；另有 1 项环境相关 skip）
+- [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
   - 旧版 `demo/Literag演示视频.mp4`（1280×720 / 4 分 08 秒）保留作迭代对照，不满足 2.3 的 1080p / 5–8 分钟 / ≥2 分钟 AI 协同要求，不建议作为比赛提交版本。
@@ -666,14 +699,14 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 | 赛事要求 | 对应交付物 | 状态 |
 | --- | --- | --- |
 | 2.1 代码仓库 Public / Gitee 或向评委开放评审权限 | 本地仓库当前**无远程地址**，提交前需推送至 Gitee Public 或开放评审权限 | 待操作 |
-| 2.1 细粒度 Git 提交日志，禁止一次性 `initial commit` 包含全部功能 | `git log` 现有 8 个按模块划分的提交 + `v1.0.0` / `v1.1.0` 两个 tag；工作区 56 处改动尚未提交，需按模块拆分提交 | 待操作 |
+| 2.1 细粒度 Git 提交日志，禁止一次性 `initial commit` 包含全部功能 | `git log` 现有按模块划分的提交序列 + `v1.0.0` / `v1.1.0` / `v1.2.0` 三个 tag；当前工作区干净，改动已按语义拆分提交 | 已完成（推送待作者操作） |
 | 2.1 AI 对话历史导出的 Prompt 历史快照，≥3 个核心功能迭代的完整 Prompt 链 | `docs/PROMPT_HISTORY_SNAPSHOT.md`：5 条链，含提问原文 / AI 修改建议 / 引导修复 Bug 过程，L1/L2/L3 证据分级 | 已完成 |
 | 2.2 `README.md` 含「10 分钟极速复现指南」、完整环境配置、依赖清单、环境变量模板 | 本文 §5.5（版本矩阵、requirements 清单、`.env` / `.env.local` 模板、5 步命令、验收清单） | 已完成 |
 | 2.3 演示视频 5–8 分钟 / MP4 / 1080p | `demo/Literag演示视频_1080p.mp4`：466.5 秒 / 1920×1080 / H.264 + AAC | 已完成 |
 | 2.3 视频含 ≥2 分钟「AI 协同过程复现展示」 | 同一视频 229.2s～453.3s，共 224.1 秒（3.73 分钟） | 已完成 |
 | 2.3 技术文档 PDF、≤30 页，重点阐述意图控制策略 / 架构设计 / 可复现性论证 | `docs/技术文档.pdf`：25 页，第 2 / 6 / 9 章分别对应三项重点 | 已完成 |
 
-> 关于「待操作」两项：仓库公开性需由提交者提供 Gitee/GitHub 地址或在平台侧开放权限；工作区未提交改动可按模块拆成多个细粒度提交，但会改变仓库历史状态，需先确认后再执行。其余交付物均可直接按上表路径核对。
+> 关于「待操作」项：仅剩仓库公开性需由提交者提供 Gitee/GitHub 地址或在平台侧开放权限；本地提交与标签已完成，未推送远端。其余交付物均可直接按上表路径核对。
 
 ### 9.2 赛事提交系统「6. 作品介绍文档 / 7. 演示视频地址」对应文件
 
