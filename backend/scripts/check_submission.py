@@ -95,14 +95,30 @@ def _check_tags() -> Check:
     return Check("tags", "版本 tag", "PASS", f"已有 v1.0.0 / v1.1.0 / v1.2.0；最近 tag={latest}")
 
 
+def _is_tracked(rel: str) -> bool:
+    proc = subprocess.run(
+        ["git", "ls-files", "--error-unmatch", "--", rel],
+        cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8"
+    )
+    return proc.returncode == 0
+
+
 def _check_docs() -> list[Check]:
     out: list[Check] = []
     for rel in REQUIRED_DOCS:
         path = REPO_ROOT / rel
         if not path.is_file() or path.stat().st_size == 0:
             out.append(Check(f"doc:{rel}", f"交付文件 {rel}", "BLOCKED", "缺失或为空", "补齐文件后再提交"))
-        else:
-            out.append(Check(f"doc:{rel}", f"交付文件 {rel}", "PASS", f"{path.stat().st_size:,} bytes"))
+            continue
+        # 光在磁盘上存在不够：评委是克隆仓库看的，未跟踪等于没交
+        tracked = _is_tracked(rel)
+        out.append(
+            Check(
+                f"doc:{rel}", f"交付文件 {rel}", "PASS" if tracked else "BLOCKED",
+                f"{path.stat().st_size:,} bytes，{'已入库' if tracked else '未入库（磁盘有、git 没有）'}",
+                "git add -f 该文件，或在 .gitignore 增加例外规则（如 docs/*.pdf 被忽略时）",
+            )
+        )
     return out
 
 
