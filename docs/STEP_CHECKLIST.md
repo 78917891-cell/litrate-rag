@@ -25,7 +25,7 @@
 | 新建项目文件夹 | ✅ 仓库根 `Literag`（backend/ + frontend/ + docs/ + data/） | `ls` |
 | `requirements.txt` | ✅ `backend/requirements.txt`（核心） + 根目录同名同步版 | `cat backend/requirements.txt` |
 | mineru | ✅ 已支持并自动探测，未安装则降级 PyMuPDF | `PDF_PARSER=auto`；`app/adapters/pdf_parser.py:764` 分支 |
-| qdrant-client | ✅ 代码已接入；当前验收机缺该依赖，向量库降级为内存模式 | 有依赖的机器在 `data/qdrant/` 内有真实 collection；验收脚本会如实报降级 |
+| qdrant-client | ✅ 已安装 1.20.0；`QDRANT_MODE=local` 使用真实 collection | `data/qdrant/`；`python backend/scripts/check_qdrant.py` 显示 `literag_chunks` / dim=1024 / 33 条向量文档 |
 | sentence-transformers（BGE-M3） | ✅ 已支持，探测顺序 FlagEmbedding → sentence-transformers；索引绑定 `provider:model:dim` 身份 | `app/adapters/embedding.py` 的 `identity()`；`app/repositories/vector_repo.py` |
 | FlagEmbedding（BGE-Reranker） | ✅ 已支持 | `app/adapters/reranker.py:43` |
 | fastapi / uvicorn / python-dotenv | ✅ 均在核心依赖里 | 服务实际运行中 |
@@ -261,9 +261,9 @@ python scripts/smoke_e2e.py
 | 引用准确率 | — | **1.000** | — |
 | 数值保真率 | — | 0.887 | — |
 
-> 2026-12-10 复核：新增的 Precision@k / MRR@k / Hit@k / Answer Relevancy 已写入 `evaluate.py` 报告模板与单测，
-> 但当前验收机缺 `qdrant-client` / `pymupdf`，没有重跑端到端评测，也没有补造这些指标的数值。
-> 如需看前后差异，用 `eval_diff.py` 对比两份已有报告即可。
+> 2026-12-11 复核：新增的 Precision@k / MRR@k / Hit@k / Answer Relevancy 已写入 `evaluate.py` 报告模板与单测。
+> 当前验收机已安装 `qdrant-client 1.20.0`，Qdrant local 真实可用；端到端评测仍需真实解析/模型依赖，
+> 没有重跑，也没有补造这些指标的数值。如需看前后差异，用 `eval_diff.py` 对比两份已有报告即可。
 
 > 跑评测前**必须先停 uvicorn**：Qdrant 本地文件模式不支持多进程，否则会静默降级成空内存库
 > （脚本内置守卫会显式报错，不会给出假数字）。
@@ -293,7 +293,7 @@ python scripts/smoke_e2e.py
 2. ~~**索引侧上下文 / MMR 多样性 / 低置信补召回 / 反馈闭环**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.14。
 3. ~~**章节/附录锚点 / 动态选图 / Agentic 证据门禁**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.15，368 项单测覆盖。
 4. **真实模型模式跑一遍**
-   当前验收机无 GPU / API Key，且缺 `qdrant-client` / `pymupdf`，是降级链路。换机器装
+   当前验收机无 GPU / API Key，解析与模型依赖仍是降级链路；`qdrant-client` 已安装，Qdrant local 可用。换机器装
    `sentence-transformers` / `FlagEmbedding` / `magic-pdf`，填 `LLM_API_KEY`，无需改代码即可切到
    BGE-M3 + BGE-Reranker + Qwen-VL；届时 Faithfulness 应从"证据组装上限"口径升级为真实模型口径。
 5. **评测集扩到 50 题**

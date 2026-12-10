@@ -243,7 +243,7 @@ httpx>=0.27
 python-multipart>=0.0.9
 python-dotenv>=1.0
 pymupdf>=1.24
-qdrant-client>=1.9
+qdrant-client>=1.12,<2
 ```
 
 > 核心包共 **9** 个（已按 `backend/requirements.txt` 逐条核对）；评测/单测另需 `pip install pytest`，
@@ -535,15 +535,29 @@ cp .env.local.example .env.local
 npm run dev                     # http://localhost:3000
 ```
 
-### 可选：用 Docker 起独立 Qdrant
+### Qdrant 数据库
 
-默认 `QDRANT_MODE=local`（qdrant-client 本地文件模式），**不装 Docker 也能完整跑通**。
-只有想用独立向量库服务时才需要：
+默认 `QDRANT_MODE=local`（qdrant-client 本地文件模式），数据落在 `data/qdrant/`，
+**不装 Docker 也能完整跑通**。装好 `qdrant-client` 后先做一次真实连接检查：
 
 ```bash
-docker compose up -d            # 只起 Qdrant（6333/6334）
-# 然后把 backend/.env 里的 QDRANT_MODE 改成 server
+python backend/scripts/check_qdrant.py          # local 模式：检查集合、维度、文档数
+python backend/scripts/check_qdrant.py --json
 ```
+
+只有想用独立向量库服务时才需要 Docker：
+
+```bash
+docker compose up -d qdrant                     # 只起 Qdrant（6333/6334）
+# 然后把 backend/.env 改成：
+#   QDRANT_MODE=server
+#   QDRANT_URL=http://127.0.0.1:6333
+python backend/scripts/check_qdrant.py          # server 模式同样用这个脚本验收
+```
+
+> `docker-compose.yml` 中 Qdrant 镜像固定为 `qdrant/qdrant:v1.12.1`，数据卷为 `qdrant_data`；
+> 客户端兼容 `qdrant-client 1.12+` 的新旧两代查询 API。当前工作机未安装 Docker，
+> 因此本机使用 local 模式（已验证集合 `literag_chunks`、dim=1024、33 条向量文档）。
 
 需要整栈一键复现（评委机器没有 Python/Node 时）：
 
@@ -652,9 +666,10 @@ nDCG@k、MRR@k、Hit@k；生成指标：Faithfulness（句子级证据支撑）�
 
 **历史结果（降级模式，见 `docs/EVAL_REPORT.md`）**：Recall@6 从 0.775 → **1.000**（+29%），
 nDCG@6 从 0.638 → 0.888（+39%），引用准确率 1.000，数值保真率 0.887。
-该报告的跑分来自上次可运行环境；当前验收机缺 `qdrant-client` / `pymupdf`，**未重跑、未伪造新分数**，
-新增指标的定义已写入报告第 4 节。评测还直接推动了三个真实修复（公式符号词典、多篇结果均衡、
-中英双语查询扩展），详见报告第 6 节「评测驱动的改进记录」。
+该报告的跑分来自上次可运行环境；当前验收机已安装 `qdrant-client 1.20.0` 且 Qdrant local 可用，
+但端到端评测仍因解析/模型依赖与历史报告口径未重跑，**未伪造新分数**，新增指标的定义已写入报告第 4 节。
+评测还直接推动了三个真实修复（公式符号词典、多篇结果均衡、中英双语查询扩展），
+详见报告第 6 节「评测驱动的改进记录」。
 
 `eval-diff` 只解析两份 Markdown 报告，不依赖向量库或模型；支持 `@k` 归一化、
 Naive/改进版拆分、逐题变化、题集增删、阈值过滤和 `--fail-on-regression` CI 退出码。

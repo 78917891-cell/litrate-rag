@@ -5,8 +5,8 @@
 - 运行环境说明：生成指标受运行模式影响——配置 `LLM_API_KEY` 时为模型生成；
   未配置时答案为证据原文拼装（降级模式），忠实度指标反映的是**证据组装的上限**，
   两种模式的检索指标均真实有效。
-- 口径说明：下面的跑分来自上次可运行环境；当前验收机缺 `qdrant-client` / `pymupdf`，
-  **未重跑、未补造新分数**。新增的 Precision@k / MRR@k / Hit@k / Answer Relevancy
+- 口径说明：下面的跑分来自上次可运行环境；当前验收机已安装 `qdrant-client 1.20.0`、Qdrant local 可用，
+  但真实解析/模型依赖仍未齐，**未重跑、未补造新分数**。新增的 Precision@k / MRR@k / Hit@k / Answer Relevancy
   已写入评测脚本与单测，定义见第 4 节；本报告未包含其数值，不代表这些指标为 0。
 
 ## 1. 总体对比
@@ -20,7 +20,7 @@
 | 数值保真率 | — | 0.887 | — |
 
 > 上表是历史跑分。当前脚本已新增 Precision@k / MRR@k / Hit@k / Answer Relevancy（切题率），
-> 但因依赖缺失未在本环境重跑；留空不是 0，详见第 4 节口径说明。
+> 但因真实解析/模型依赖未齐，未在本环境重跑；留空不是 0，详见第 4 节口径说明。
 
 ## 2. 分题型检索对比（Recall@6）
 
@@ -101,4 +101,4 @@ cd backend && python scripts/eval_diff.py ../docs/EVAL_REPORT.md ../docs/EVAL_RE
 - `@数字` 会归一化为 `@k`，k 不同时会给出警告；
 - `--threshold` 控制判定提升/退步的绝对差，默认 0.005；
 - 发现退步时 `--fail-on-regression` 返回退出码 2，可用于 CI 拦截；
-- 当前验收机缺 `qdrant-client` / `pymupdf` 时不要补造分数：对比已有报告即可。
+- 真实解析/模型依赖未齐时不要补造分数：对比已有报告即可。
