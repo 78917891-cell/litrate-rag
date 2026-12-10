@@ -221,15 +221,18 @@ def render_markdown(checks: list[Check]) -> str:
     ]
     for c in checks:
         detail = c.detail.replace("|", "\\|")
-        fix = (c.fix or "—").replace("|", "\\|")
+        # PASS 项不该再给"处理建议"，否则读者会以为还有待办
+        fix = ((c.fix if c.status != "PASS" else "") or "—").replace("|", "\\|")
         lines.append(f"| {c.status} | {c.name} | {detail} | {fix} |")
     lines += [
         "",
         "## 说明",
         "",
         "- 本检查只覆盖仓库内可核查项，不代替平台侧提交。",
-        "- `remote` 和 `video_link` 属于作者平台侧操作，脚本不会伪造通过。",
-        "- 提交前建议再跑：`python backend/scripts/verify.py`。",
+        "- `remote`（仓库公开性）与 `video_link`（公开视频地址）属于作者平台侧操作，脚本只如实报 BLOCKED，不会伪造通过。",
+        "- 缺失的 2 项处理完后再跑一次本脚本，BLOCKED 归零即可提交。",
+        f"- 本次使用解释器：`{sys.executable}`；若在别的环境复跑请用项目 `.venv`，否则 Qdrant 项会因缺依赖报 WARN。",
+        "- 提交前建议再跑：`python backend/scripts/verify.py`（本检查不代跑测试）。",
         "",
     ]
     return "\n".join(lines)
