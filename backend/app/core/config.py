@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     ADAPTIVE_RECALL_SCORE_THRESHOLD: float = 0.20
     ADAPTIVE_RECALL_DEPTH_FACTOR: int = 2
     MAX_VLM_FIGURES: int = 3
+    # 回答阶段送 VLM 的图数量上限：按问题相关性动态选图，不再固定取前三张
+    MAX_VLM_FIGURES_PER_ANSWER: int = 5
 
     # ---------- 反馈闭环 ----------
     # 差评里的检索词复用：最少 2 条相似差评支持、只看最近 30 天、最多追加 3 个词。
@@ -92,6 +94,10 @@ class Settings(BaseSettings):
     FEEDBACK_SIGNAL_WINDOW_DAYS: int = 30
     FEEDBACK_SIGNAL_MIN_SUPPORT: int = 2
     FEEDBACK_SIGNAL_MAX_TERMS: int = 3
+
+    # ---------- Agentic 证据门禁 ----------
+    # LLM 判断证据是否充分；不足时改写查询二次检索。stub/失败自动跳过。
+    AGENTIC_SUFFICIENCY_ENABLED: bool = True
     # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
     CACHE_ENABLED: bool = True
 
@@ -105,7 +111,7 @@ class Settings(BaseSettings):
             raise ValueError("API_PREFIX 必须以 / 开头且不能以 / 结尾")
         return v
 
-    @field_validator("MAX_UPLOAD_MB", "EMBED_DIM", "REQUEST_TIMEOUT_S")
+    @field_validator("MAX_UPLOAD_MB", "EMBED_DIM", "REQUEST_TIMEOUT_S", "MAX_VLM_FIGURES_PER_ANSWER")
     @classmethod
     def _check_positive(cls, v: int) -> int:
         if v <= 0:

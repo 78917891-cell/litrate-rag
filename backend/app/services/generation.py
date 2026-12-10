@@ -10,6 +10,11 @@ from dataclasses import dataclass, field
 
 from app.core.logging import get_logger
 from app.domain.entities import Element, ElementType
+from app.pipelines.agentic import (
+    AGENTIC_PROMPT_VERSION,
+    build_sufficiency_messages,
+    parse_sufficiency,
+)
 from app.pipelines.chunking import estimate_tokens
 from app.pipelines.conflict import detect_conflicts, format_conflict_hint
 from app.pipelines.prompts import (
@@ -25,6 +30,7 @@ from app.pipelines.query_plan import (
     classify_intent,
     plan_sub_queries,
 )
+from app.repositories.bm25_repo import tokenize
 from app.schemas.chat import (
     ChatRequest,
     ChatResponse,
@@ -35,14 +41,55 @@ from app.schemas.chat import (
     TraceCandidate,
 )
 from app.services.container import Container, asset_path
-from app.services.retrieval import RetrievalService, to_evidence
+from app.services.retrieval import RetrievalOutcome, RetrievalService, to_evidence
 
 logger = get_logger(__name__)
 
 REF_RE = re.compile(r"\[E(\d+)\]")
 MAX_PARENT_CONTEXT = 900
-MAX_VLM_FIGURES = 3
 MAX_TABLE_HTML = 2500
+FIG_NO_Q_RE = re.compile(r"(?:figure|fig\.?|图)\s*(\d+[a-zA-Z]?)", re.I)
+
+
+def _figure_relevance(question: str, ev: Evidence) -> float:
+    """问题词面 + 图号命中打分：纯规则、无模型，降级模式同样可用。"""
+    q_tokens = set(tokenize(question or ""))
+    if not q_tokens:
+        return 0.0
+    hay = " ".join([ev.text or "", ev.section or "", ev.paper_title or "", f"figure {ev.figure_no or ''}"])
+    hit = set(tokenize(hay))
+    score = len(q_tokens & hit) / len(q_tokens)
+    m = FIG_NO_Q_RE.search(question or "")
+    if m and ev.figure_no == m.group(1):
+        score += 1.0  # 明确点名 Figure 3 时，图号命中优先于泛词重叠
+    return score
+
+
+def _select_figures(
+    evidences: list[Evidence], question: str, cap: int
+) -> list[tuple[Evidence, float]]:
+    """按相关性挑图；无正向命中时退回原文顺序的前几张，保持旧行为可复现。"""
+    candidates = [e for e in evidences if e.element_type == "figure"]
+    if not candidates or cap <= 0:
+        return []
+    scored = [(_figure_relevance(question, e), e) for e in candidates]
+    ranked = sorted(scored, key=lambda x: (-x[0], candidates.index(x[1])))
+    positive = [(e, s) for s, e in ranked if s > 0]
+    chosen = positive[:cap] if positive else [(e, s) for s, e in scored[:cap]]
+    return chosen
+
+
+def _merge_hits(primary, secondary) -> list:
+    """二次检索结果优先，按 chunk_id 去重，避免同一证据重复编号。"""
+    out = []
+    seen: set[str] = set()
+    for hit in list(primary) + list(secondary):
+        cid = hit.chunk.chunk_id
+        if cid in seen:
+            continue
+        seen.add(cid)
+        out.append(hit)
+    return out
 
 
 @dataclass
@@ -109,6 +156,18 @@ class GenerationService:
             )
         )
 
+        # 3.2) Agentic 证据充分性门禁：不足时改写查询二次检索并合并证据
+        rewritten, outcome, evidences, blocks = await self._agentic_refine(
+            req=req,
+            rewritten=rewritten,
+            outcome=outcome,
+            evidences=evidences,
+            blocks=blocks,
+            budget=budget,
+            top_k=top_k,
+            stages=stages,
+        )
+
         # 3.5) 证据冲突检测（多篇论文结论/指标不一致时显式提示，不静默融合）
         conflicts = detect_conflicts(evidences)
         if conflicts:
@@ -120,14 +179,19 @@ class GenerationService:
                 )
             )
 
-        # 4) 图证据送 VLM 做视觉校验
+        # 4) 图证据送 VLM 做视觉校验（按问题相关性动态选图）
         t = time.perf_counter()
-        await self._enrich_figures(evidences, rewritten)
+        selected = await self._enrich_figures(evidences, rewritten)
+        score_text = "、".join(f"{e.figure_no or 'E'}:{s:.2f}" for e, s in selected)
         stages.append(
             StageInfo(
                 name="vlm_figure",
                 elapsed_ms=int((time.perf_counter() - t) * 1000),
-                detail=f"{sum(1 for e in evidences if e.vlm_note)} figures read by {self.c.vlm.model}",
+                detail=(
+                    f"{len(selected)} figures read by {self.c.vlm.model}；"
+                    f"选择依据=问题词面重合+图号命中"
+                    + (f"（{score_text}）" if score_text else "")
+                ),
             )
         )
 
@@ -228,6 +292,94 @@ class GenerationService:
             logger.warning("rewrite_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
             return req.question
 
+    async def _agentic_refine(
+        self,
+        *,
+        req: ChatRequest,
+        rewritten: str,
+        outcome: RetrievalOutcome,
+        evidences: list[Evidence],
+        blocks: list[str],
+        budget: int,
+        top_k: int,
+        stages: list[StageInfo],
+    ) -> tuple[str, RetrievalOutcome, list[Evidence], list[str]]:
+        """LLM 审证据：不足则改写查询二次检索；任何异常都退回原结果。"""
+        enabled = getattr(self.c.settings, "AGENTIC_SUFFICIENCY_ENABLED", True)
+        if self.c.llm.is_stub or not enabled:
+            stages.append(StageInfo(
+                name="agentic_gate", elapsed_ms=0,
+                detail="stub/已关闭 → 跳过证据充分性判断",
+            ))
+            return rewritten, outcome, evidences, blocks
+
+        t = time.perf_counter()
+        try:
+            msgs = build_sufficiency_messages(req.question, blocks)
+            result = await self.c.llm.chat(
+                msgs, temperature=0.0, max_tokens=300, json_mode=True
+            )
+            verdict = parse_sufficiency(result.text)
+            self.c.devlog.record(
+                "agentic_gate",
+                provider=result.provider,
+                model=result.model,
+                messages=[m.to_log() for m in msgs],
+                output=result.text,
+                elapsed_ms=result.elapsed_ms,
+                tags=["online", "agentic", AGENTIC_PROMPT_VERSION],
+            )
+        except Exception as exc:  # noqa: BLE001 - 增强信号不能打断回答
+            logger.warning("agentic_gate_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            stages.append(StageInfo(
+                name="agentic_gate", elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail=f"判定调用失败，沿用原证据：{type(exc).__name__}",
+            ))
+            return rewritten, outcome, evidences, blocks
+
+        elapsed = int((time.perf_counter() - t) * 1000)
+        if verdict.sufficient or not verdict.rewrite.strip():
+            stages.append(StageInfo(
+                name="agentic_gate", elapsed_ms=elapsed,
+                detail=f"证据充分，沿用原检索：{verdict.reason or '未说明原因'}",
+            ))
+            return rewritten, outcome, evidences, blocks
+
+        rewrite = verdict.rewrite.strip()[:500]
+        retry = await self.retrieval.retrieve(rewrite, req.paper_ids, top_k=top_k)
+        merged_hits = _merge_hits(retry.hits, outcome.hits)
+        evidences2 = self._build_evidences(merged_hits)
+        blocks2 = [self._evidence_block(i, e) for i, e in enumerate(evidences2, start=1)]
+        blocks2, _, _ = _fit_budget(blocks2, budget)
+
+        outcome2 = RetrievalOutcome(
+            hits=merged_hits,
+            stages=[*outcome.stages, *retry.stages],
+            query_used=outcome.query_used,
+            expand_terms=[*outcome.expand_terms, *retry.expand_terms],
+            expanded_query=retry.expanded_query,
+            candidates=[*outcome.candidates, *retry.candidates],
+            noise_filtered=outcome.noise_filtered + retry.noise_filtered,
+            gate_threshold=outcome.gate_threshold or retry.gate_threshold,
+            adaptive_recall=outcome.adaptive_recall or retry.adaptive_recall,
+            adaptive_reason=retry.adaptive_reason or outcome.adaptive_reason,
+            adaptive_gain=outcome.adaptive_gain + retry.adaptive_gain,
+            feedback_terms=[*outcome.feedback_terms, *retry.feedback_terms],
+        )
+        stages.append(StageInfo(
+            name="agentic_gate", elapsed_ms=elapsed,
+            detail=(
+                f"证据不足：{verdict.reason}；改写为「{rewrite}」二次检索，"
+                f"合并 {len(merged_hits)} 条证据"
+            ),
+        ))
+        stages.append(StageInfo(
+            name="evidence_after_agentic", elapsed_ms=0,
+            detail=f"二次检索后证据 {len(evidences2)} 条，预算内保留 {len(blocks2)} 条",
+        ))
+        stages.extend(retry.stages)
+        return rewrite, outcome2, evidences2, blocks2
+
     # ------------------------------------------------------------------ 证据
     def _build_evidences(self, hits) -> list[Evidence]:
         # 一次性取回父块，用于向上扩展上下文
@@ -246,11 +398,14 @@ class GenerationService:
             evidences.append(ev)
         return evidences
 
-    async def _enrich_figures(self, evidences: list[Evidence], question: str) -> None:
+    async def _enrich_figures(
+        self, evidences: list[Evidence], question: str
+    ) -> list[tuple[Evidence, float]]:
         if self.c.vlm.is_stub:
-            return
-        targets = [e for e in evidences if e.element_type == ElementType.figure.value and e.image_url]
-        for ev in targets[:MAX_VLM_FIGURES]:
+            return []
+        cap = getattr(self.c.settings, "MAX_VLM_FIGURES_PER_ANSWER", 5)
+        selected = _select_figures(evidences, question, cap)
+        for ev, _ in selected:
             name = ev.image_url.rsplit("/", 1)[-1]
             img = asset_path(self.c, ev.paper_id, name)
             if img is None:
@@ -271,6 +426,7 @@ class GenerationService:
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("vlm_figure_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+        return selected
 
     def _evidence_block(self, idx: int, ev: Evidence) -> str:
         kind = {
