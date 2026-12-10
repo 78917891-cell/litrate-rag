@@ -5,6 +5,7 @@
     python scripts/evaluate.py --top-k 6             # 指定检索深度
     python scripts/evaluate.py --only-category formula
     python scripts/evaluate.py --print-answers       # 打印每题回答，人工抽查
+    python scripts/eval_diff.py OLD.md NEW.md        # 对比两份报告，不重跑模型
 
 指标体系
 --------
@@ -467,6 +468,21 @@ def build_report(results: list[QuestionResult], top_k: int, eval_meta: dict) -> 
         "",
         "> 这三个问题在「能演示就行」的视角下都不会暴露——BM25 单路足以让 Demo 看起来正常工作。",
         "> 建立评测集并用指标逐题归因，是把这个项目从「Demo」变成「工程」的关键一步。",
+        "",
+        "## 7. 报告对比（eval-diff）",
+        "",
+        "评测报告不应只在生成当天有意义。用 `backend/scripts/eval_diff.py` 对比两份本报告，",
+        "无需重跑向量库与模型即可得到总体指标、逐题变化与题集增删：",
+        "",
+        "```bash",
+        "cd backend && python scripts/eval_diff.py ../docs/EVAL_REPORT.md ../docs/EVAL_REPORT.new.md \\",
+        "  --output ../docs/EVAL_DIFF.md --fail-on-regression",
+        "```",
+        "",
+        "- `@数字` 会归一化为 `@k`，k 不同时会给出警告；",
+        "- `--threshold` 控制判定提升/退步的绝对差，默认 0.005；",
+        "- 发现退步时 `--fail-on-regression` 返回退出码 2，可用于 CI 拦截。",
+        "- 当前验收机缺 `qdrant-client` / `pymupdf` 时不要补造分数：对比已有报告即可。",
         "",
     ]
     return "\n".join(lines)
