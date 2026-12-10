@@ -9,8 +9,11 @@
 指标体系
 --------
 检索（两种模式都算）：
-  Recall@k  期望证据定位器被召回的比例（keywords 全部命中 + 类型/页码/图号匹配）
-  nDCG@k    二元增益（命中的定位器 gain=1，按首次命中位置折算）
+  Recall@k     期望证据定位器被召回的比例（keywords 全部命中 + 类型/页码/图号匹配）
+  Precision@k  top-k 证据中命中至少一个定位器的比例（DeepTutor kb eval 口径）
+  nDCG@k       二元增益（命中的定位器 gain=1，按首次命中位置折算）
+  MRR@k        第一个相关结果名次的倒数
+  Hit@k        top-k 是否至少命中一个定位器（二值）
 
 生成（改进版全链路 + Naive 证据拼装）：
   Faithfulness   句子级证据支撑度：答案句子内容词在证据文本中的覆盖率（无 LLM 时的可复现近似）
@@ -58,8 +61,14 @@ class QuestionResult:
     # 检索
     naive_recall: float = 0.0
     naive_ndcg: float = 0.0
+    naive_precision: float = 0.0
+    naive_mrr: float = 0.0
+    naive_hit: float = 0.0
     improved_recall: float = 0.0
     improved_ndcg: float = 0.0
+    improved_precision: float = 0.0
+    improved_mrr: float = 0.0
+    improved_hit: float = 0.0
     # 生成
     faithfulness: float = 0.0
     citation_accuracy: float = 0.0
@@ -143,6 +152,47 @@ def ndcg_at_k(evidences, expected_list, paper_id_of_hint, k: int) -> float:
     dcg = sum(1.0 / math.log2(pos + 2) for pos in gains.values())
     idcg = sum(1.0 / math.log2(i + 2) for i in range(len(expected_list)))
     return dcg / idcg
+
+
+def _first_hit_rank(evidences, expected_list, paper_id_of_hint, k: int) -> int | None:
+    """第一个命中任意期望定位器的名次（1-based），无命中返回 None。"""
+    for rank, ev in enumerate(evidences[:k], start=1):
+        if any(_matches(ev, exp, paper_id_of_hint) for exp in expected_list):
+            return rank
+    return None
+
+
+def precision_at_k(evidences, expected_list, paper_id_of_hint, k: int) -> float:
+    """Precision@k：top-k 证据中「命中至少一个期望定位器」的比例。
+
+    DeepTutor kb eval 同名指标；与 Recall 互补——Recall 看重"该找的找到没"，
+    Precision 看重"找到的里面有多少是相关的"。无期望时按 1.0（无从判定不准）。
+    """
+    if not expected_list or k <= 0:
+        return 1.0
+    top = evidences[:k]
+    if not top:
+        return 0.0
+    relevant = sum(
+        1 for ev in top
+        if any(_matches(ev, exp, paper_id_of_hint) for exp in expected_list)
+    )
+    return relevant / len(top)
+
+
+def mrr_at_k(evidences, expected_list, paper_id_of_hint, k: int) -> float:
+    """MRR@k：第一个相关结果名次的倒数。相关结果排得越靠前分越高。"""
+    if not expected_list:
+        return 1.0
+    rank = _first_hit_rank(evidences, expected_list, paper_id_of_hint, k)
+    return (1.0 / rank) if rank else 0.0
+
+
+def hit_at_k(evidences, expected_list, paper_id_of_hint, k: int) -> float:
+    """Hit@k：top-k 是否至少命中一个期望定位器（二值 0/1）。"""
+    if not expected_list:
+        return 1.0
+    return 1.0 if _first_hit_rank(evidences, expected_list, paper_id_of_hint, k) else 0.0
 
 
 # ------------------------------------------------------------------ 生成指标
@@ -282,12 +332,18 @@ class Evaluator:
         naive_ev = await self.retrieve_naive(q["question"], paper_ids or [])
         result.naive_recall = recall_at_k(naive_ev, expected, self.paper_id_of_hint, self.top_k)
         result.naive_ndcg = ndcg_at_k(naive_ev, expected, self.paper_id_of_hint, self.top_k)
+        result.naive_precision = precision_at_k(naive_ev, expected, self.paper_id_of_hint, self.top_k)
+        result.naive_mrr = mrr_at_k(naive_ev, expected, self.paper_id_of_hint, self.top_k)
+        result.naive_hit = hit_at_k(naive_ev, expected, self.paper_id_of_hint, self.top_k)
 
         # ---- 改进版检索 + 生成 ----
         resp = await self.run_improved(q["question"], paper_ids or [])
         improved_ev = resp.evidences
         result.improved_recall = recall_at_k(improved_ev, expected, self.paper_id_of_hint, self.top_k)
         result.improved_ndcg = ndcg_at_k(improved_ev, expected, self.paper_id_of_hint, self.top_k)
+        result.improved_precision = precision_at_k(improved_ev, expected, self.paper_id_of_hint, self.top_k)
+        result.improved_mrr = mrr_at_k(improved_ev, expected, self.paper_id_of_hint, self.top_k)
+        result.improved_hit = hit_at_k(improved_ev, expected, self.paper_id_of_hint, self.top_k)
         result.answer = resp.answer
         result.n_evidence = len(improved_ev)
 
@@ -334,7 +390,10 @@ def build_report(results: list[QuestionResult], top_k: int, eval_meta: dict) -> 
     ]
     rows = [
         ("Recall@%d" % top_k, "naive_recall", "improved_recall"),
+        ("Precision@%d" % top_k, "naive_precision", "improved_precision"),
         ("nDCG@%d" % top_k, "naive_ndcg", "improved_ndcg"),
+        ("MRR@%d" % top_k, "naive_mrr", "improved_mrr"),
+        ("Hit@%d" % top_k, "naive_hit", "improved_hit"),
     ]
     for label, naive_attr, imp_attr in rows:
         n, i = _avg(results, naive_attr), _avg(results, imp_attr)
@@ -379,6 +438,9 @@ def build_report(results: list[QuestionResult], top_k: int, eval_meta: dict) -> 
         "- **Recall@k**：期望证据定位器被召回的比例。定位器需同时满足论文、元素类型、页码/图号匹配，"
         "且关键词全部出现在证据文本中。",
         "- **nDCG@k**：二元增益排序指标，命中的定位器 gain=1，按首次命中位置折算。",
+        "- **Precision@k**：top-k 证据中「命中至少一个期望定位器」的比例，与 Recall 互补（DeepTutor kb eval 口径）。",
+        "- **MRR@k**：第一个相关结果名次的倒数，衡量相关证据排得有多靠前。",
+        "- **Hit@k**：top-k 是否至少命中一个期望定位器（二值）。",
         "- **Faithfulness**：答案句子内容词在证据文本中的覆盖率 ≥ 0.6 记为「有支撑」，"
         "取有支撑句子占比（无 LLM 环境下的可复现近似；配置 LLM 后可用 LLM-as-judge 复核）。",
         "- **Answer Relevancy（切题率）**：问题内容词在答案中出现的比例（RAGAS 同名指标的无 LLM 可复现近似；"
@@ -443,6 +505,9 @@ async def _main() -> int:
     print("\n===== 汇总 =====")
     print(f"Recall@{args.top_k}   naive={_avg(results, 'naive_recall'):.3f}  improved={_avg(results, 'improved_recall'):.3f}")
     print(f"nDCG@{args.top_k}     naive={_avg(results, 'naive_ndcg'):.3f}  improved={_avg(results, 'improved_ndcg'):.3f}")
+    print(f"Precision@{args.top_k} naive={_avg(results, 'naive_precision'):.3f}  improved={_avg(results, 'improved_precision'):.3f}")
+    print(f"MRR@{args.top_k}       naive={_avg(results, 'naive_mrr'):.3f}  improved={_avg(results, 'improved_mrr'):.3f}")
+    print(f"Hit@{args.top_k}       naive={_avg(results, 'naive_hit'):.3f}  improved={_avg(results, 'improved_hit'):.3f}")
     print(f"Faithfulness   {_avg(results, 'faithfulness'):.3f}")
     print(f"切题率          {_avg(results, 'answer_relevancy'):.3f}")
     print(f"引用准确率      {_avg(results, 'citation_accuracy'):.3f}")
