@@ -277,7 +277,7 @@ python scripts/smoke_e2e.py
 | SQLite：对话历史 | ✅ `chat_repo.py` / `sessions.py` |
 | SQLite：点赞踩反馈 | ✅ `feedback_repo.py`，含错误类型（证据缺失/引用错误/数值不实/答非所问/过度推断） |
 | SQLite：bad case 记录 | ✅ `GET /api/v1/chat/feedback/bad-cases` + `/feedback` 复盘页 |
-| README.md | ✅ 已到 v1.2（功能清单 28 项 / 接口清单 / 一键验收 / 测试用例 338） |
+| README.md | ✅ 已到 v1.2（功能清单 32 项 / 接口清单 / 一键验收 / 测试用例 352） |
 | .gitignore | ✅ 已忽略 `.env`、`data/`、`node_modules` 等 |
 | git 规范提交 | ✅ 按语义拆分提交 + `v1.0.0` / `v1.1.0` / `v1.2.0` 标签，`docs/GIT_CONVENTIONS.md` 有约定 |
 | 申报书 | ✅ `docs/申报文档.md`（创新点 2.1/2.2/2.3 + 六环闭环表） |
@@ -287,14 +287,16 @@ python scripts/smoke_e2e.py
 
 ---
 
-## 10. 当前遗留项（2026-12-10 复核）
+## 10. 当前遗留项（2026-12-11 复核）
 
 1. ~~**Demo 录屏**~~ —— 已完成：比赛版 1080p / 7:46，AI 协同段 224.1 秒，见 `docs/DEMO_SCRIPT.md`。
-2. **真实模型模式跑一遍**
+2. ~~**索引侧上下文 / MMR 多样性 / 低置信补召回 / 反馈闭环**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.14，
+   352 项单测覆盖；仍保留 LLM 驱动 Agentic RAG 为后续项。
+3. **真实模型模式跑一遍**
    当前验收机无 GPU / API Key，且缺 `qdrant-client` / `pymupdf`，是降级链路。换机器装
    `sentence-transformers` / `FlagEmbedding` / `magic-pdf`，填 `LLM_API_KEY`，无需改代码即可切到
    BGE-M3 + BGE-Reranker + Qwen-VL；届时 Faithfulness 应从"证据组装上限"口径升级为真实模型口径。
-3. **评测集扩到 50 题**
+4. **评测集扩到 50 题**
    20 题的分题型差异还不具备统计显著性，已列入 Future Work。
-4. **公开视频链接与仓库公开性**
+5. **公开视频链接与仓库公开性**
    本地材料齐备，但赛事提交链接与仓库评审权限需作者在平台侧操作，本地无法代填。

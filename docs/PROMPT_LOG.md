@@ -436,16 +436,43 @@ Passthrough reranker 按位置算分，简单问题不触发多查询，降级�
 
 ---
 
+## 6.14 借鉴 RAG_Techniques 后的检索补强（第 30 轮 · 2026-12-11）
+
+**Prompt**
+> 学习 `NirDiamant/RAG_Techniques` 的检索技巧后，只挑低成本、纯规则、可在降级模式运行的四项：
+> 索引侧章节上下文、相关性+多样性排序、低置信自适应补召回、反馈闭环进入检索。
+> 验证通过后按语义提交，不照搬 LLM Adaptive Retrieval / Contextual Compression / GraphRAG 等重方案。
+
+**产出决策**
+
+1. **索引侧章节上下文**：借鉴 Contextual Chunk Headers。子块 `text` 前置《论文标题》+ 章节路径，
+   BM25 与 Embedding 在召回阶段就拿到结构信息；父块不受影响，避免证据展示重复。
+   新增 `python -m app.cli reindex` 用已入库 elements 重建分块/向量/BM25，不重解析 PDF、不重复调 VLM。
+2. **相关性 + 多样性排序**：借鉴 Dartboard Retrieval。RRF 融合后用轻量 MMR（λ=0.72）逐轮挑选，
+   冗余项用 BM25 词面 Jaccard 度量。已有 `_diversify_by_paper` 仍保留，两者分别解决「单篇霸榜」和「近似块霸榜」。
+3. **低置信自适应补召回**：借鉴 Adaptive / Reliable RAG 的触发思想，但不用 LLM 做 QueryClassifier。
+   门控后证据少于 2 条或最高精排分低于 0.20 时，按 2× 深度重召回并复用同一套融合/去冗余/精排；
+   只在证据数或最高分确有增益时采用，原因与增益写入 StageInfo / trace。
+4. **反馈闭环进入检索**：借鉴 Retrieval with Feedback Loop，但做成弱信号：只看近 30 天差评，
+   至少 2 条相似问题共同支持同一个词才启用，词只追加到 BM25 查询、不改 dense query，
+   查询已有词不再追加。单条反馈不会永久污染检索；复用词、相似反馈数写入 trace。
+
+**验证**：完整 pytest 352 passed / 1 skipped；新增 12 项契约测试覆盖 MMR、低置信触发、反馈过期/支持数门槛；
+分块测试覆盖索引头；`git diff --check` 通过；一键验收见提交说明。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）
 - [x] ~~评测集 + 指标 + Naive 对比~~ —— 已完成（docs/EVAL_REPORT.md，Recall@6 0.775 → 1.000）
-- [x] ~~单元测试~~ —— 已完成（338 个用例，另 1 项环境相关 skip）
+- [x] ~~单元测试~~ —— 已完成（352 个用例，另 1 项环境相关 skip）
 - [x] ~~Embedding 身份绑定 / 检索指标补齐 / eval-diff~~ —— 已完成（见 6.13）
 - [x] ~~上下文增强精排 / 多查询视角融合~~ —— 已完成（见 6.13）
+- [x] ~~索引侧章节上下文 / MMR 多样性 / 低置信补召回 / 反馈闭环~~ —— 已完成（见 6.14）
 - [x] ~~多轮会话持久化~~ —— 已完成（SQLite 落库 + 研读项目聚合）
 - [x] ~~研读项目 / Bad Case 复盘 / Prompt 版本管理 / 术语词典~~ —— 已完成（见 6.8）
-- [ ] Agentic RAG：证据充分性判断 + 证据不足**主动**二次检索（当前门控只做"丢弃噪声"，还没做"补召回"）
+- [ ] LLM 驱动的 Agentic RAG：基于模型做证据充分性判断并主动改写查询二次检索（规则版低置信补召回已完成，见 6.14）
 - [ ] 配置 LLM_API_KEY 后重跑评测，补模型生成模式下的 Faithfulness（当前为降级模式数据）
 - [ ] 公式识别在 PyMuPDF 降级路径下是启发式的，真实 LaTeX 需要 MinerU 或 Nougat
 - [ ] 图表问答目前最多送 3 张给 VLM，可扩展为按问题动态选图

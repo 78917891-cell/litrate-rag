@@ -49,6 +49,10 @@
 26. **多查询视角融合**（纯规则、可降级）：复杂题按方法/实验/公式/贡献/局限生成最多 2 个检索视角，独立稠密召回后按名次 RRF 融合，简单问题不触发
 27. **Embedding 身份绑定**：向量集合记录 `provider:model:dim` 身份，同维度换模型会重建集合；旧索引无身份元数据时只补写不删数据，避免静默查错向量空间
 28. **评测与报告对比**：检索指标补齐 Precision@k / MRR@k / Hit@k，生成侧补 Answer Relevancy；`eval-diff` 只对比两份评测报告，无模型环境也能看前后变化
+29. **索引侧章节上下文**（借鉴 Contextual Chunk Headers）：子块可索引文本前置论文标题与章节路径，BM25 / Embedding 在召回阶段就能吃到结构信息；`python -m app.cli reindex` 可按新策略重建已有论文索引，无需重解析 PDF
+30. **相关性 + 多样性排序**（借鉴 Dartboard Retrieval）：RRF 融合后用轻量 MMR（λ=0.72，BM25 词面 Jaccard）抑制近似重复块霸榜，纯规则、无 LLM、降级模式可用
+31. **低置信自适应补召回**（借鉴 Adaptive / Reliable RAG）：门控后证据过少或最高精排分过低时，按 2× 召回深度重筛一轮；仅在证据数或最高分确有增益时采用，触发原因与增益写入检索轨迹
+32. **反馈闭环进入检索**（借鉴 Retrieval with Feedback Loop）：近期 ≥2 条相似差评共同认可的检索词只追加到 BM25 查询，30 天窗口自然过期；单条反馈不永久污染检索，复用的词与相似反馈数在轨迹面板可查
 
 ---
 
@@ -180,6 +184,9 @@ python pdf_parser.py msva.pdf --only figures                #    只看某一类
 python ingest.py ../data/samples/*.pdf                      # ② 入库：重复自动秒级复用
 python ingest.py msva.pdf --reingest                        #    忽略解析缓存重来一次
 
+python -m app.cli reindex                                   #    按新分块策略重建索引（不重解析 PDF）
+python -m app.cli reindex -p <paper_id>                     #    只重建指定论文
+
 python retrieval.py "这篇论文的核心创新点是什么？"            # ③ 检索：打印双路召回/融合/精排分
 python retrieval.py "Figure 3 在论证什么？" --top-k 4 --verbose
 
@@ -306,6 +313,16 @@ RRF_K=60
 RERANK_TOP_K=6
 EVIDENCE_TOKEN_BUDGET=3200
 EVIDENCE_CONFIDENCE_GATE=0.10
+ADAPTIVE_RECALL_ENABLED=true
+ADAPTIVE_RECALL_MIN_EVIDENCE=2
+ADAPTIVE_RECALL_SCORE_THRESHOLD=0.20
+ADAPTIVE_RECALL_DEPTH_FACTOR=2
+
+# ---- 反馈闭环 ----
+FEEDBACK_SIGNAL_ENABLED=true
+FEEDBACK_SIGNAL_WINDOW_DAYS=30
+FEEDBACK_SIGNAL_MIN_SUPPORT=2
+FEEDBACK_SIGNAL_MAX_TERMS=3
 EOF
 ```
 
@@ -592,10 +609,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，338 个用例）
+### 8.1 单元测试（pytest，352 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 338 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 352 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -606,6 +623,7 @@ BM25 分词与打分、RRF 融合、多篇均衡、证据预算两级裁剪（�
 **内容哈希去重**、Prompt 版本一致性、图片分辨率自适应缩放、评测指标函数本身、评测题库完整性、
 **五个流水线入口的契约（`test_cli_entries.py`）**、**文档读取接口的白名单与路径穿越防护（`test_docs_report.py`）**、
 **上下文增强精排 / 多查询视角 / RRF 多视角融合（`test_rag_optimizations.py`）**、
+**索引侧章节上下文（`test_chunking.py`）**、**MMR 多样性 / 低置信触发 / 反馈信号衰减（`test_rag_techniques.py`）**、
 **Precision@k / MRR@k / Hit@k / Answer Relevancy（`test_eval_metrics.py`）**、
 **Embedding 身份绑定与元数据点隔离（`test_vector_identity.py`）**、
 **eval-diff 解析、退步判定与 CI 退出码（`test_eval_diff.py`）**、
@@ -686,13 +704,14 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 338 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 352 个（pytest；另有 1 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
   - 旧版 `demo/Literag演示视频.mp4`（1280×720 / 4 分 08 秒）保留作迭代对照，不满足 2.3 的 1080p / 5–8 分钟 / ≥2 分钟 AI 协同要求，不建议作为比赛提交版本。
 - [x] `docs/技术文档.pdf` —— 系统技术文档（PDF / 25 页，≤30 页）：意图控制策略、Prompt 模板全解与 v1.0→v1.3 演进、上下文组装与 Token 预算、架构设计、五条流水线端到端数据流、降级矩阵、可复现性论证、局限与诚实性声明；中文无乱码。
 - [x] `docs/PROMPT_HISTORY_SNAPSHOT.md` —— Prompt 版本历史快照（928 行 / 5 条核心功能迭代链，含逐字提问、AI 修改建议与引导修复 Bug 的过程），与代码常量 `PROMPT_VERSION = v1.3` 对齐；采用 L1 逐字 Prompt / L2 逐字用户指令 / L3 事后总结三级证据分级，明确不伪造逐轮对话。
+- [x] `docs/借鉴与完善报告.docx` —— 面向老师/评委的正式说明报告，逐项写清借鉴来源、借鉴内容与未照搬范围。
 
 ### 9.1 赛事要求 2.1 / 2.2 / 2.3 交付物对照
 
