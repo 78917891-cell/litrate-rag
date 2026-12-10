@@ -53,6 +53,9 @@
 30. **相关性 + 多样性排序**（借鉴 Dartboard Retrieval）：RRF 融合后用轻量 MMR（λ=0.72，BM25 词面 Jaccard）抑制近似重复块霸榜，纯规则、无 LLM、降级模式可用
 31. **低置信自适应补召回**（借鉴 Adaptive / Reliable RAG）：门控后证据过少或最高精排分过低时，按 2× 召回深度重筛一轮；仅在证据数或最高分确有增益时采用，触发原因与增益写入检索轨迹
 32. **反馈闭环进入检索**（借鉴 Retrieval with Feedback Loop）：近期 ≥2 条相似差评共同认可的检索词只追加到 BM25 查询，30 天窗口自然过期；单条反馈不永久污染检索，复用的词与相似反馈数在轨迹面板可查
+33. **扩展引用锚点联动**：除 `Fig./Table/Eq.` 外，正文中的 `Sec.4.2 / §5.1 / 第 3 章 / Appendix A / 附录 B` 也抽成锚点，提问章节/附录时同步抬升引用句与被引用段落，纯规则实现
+34. **按问题动态选图**：回答阶段不再固定取前 3 张图，而是按问题词面重合与图号命中给图证据打分排序；上限由 `MAX_VLM_FIGURES_PER_ANSWER` 控制（默认 5），无 VLM 时自动跳过
+35. **Agentic 证据充分性门禁**：LLM 审查现有证据是否足以回答；不足时改写查询二次检索并按 `chunk_id` 去重合并，无 API Key / 调用失败时沿用原证据，回答链路零中断（该判断 Prompt 独立版本 `agentic-v1`，答案 Prompt 仍为 v1.3）
 
 ---
 
@@ -323,6 +326,10 @@ FEEDBACK_SIGNAL_ENABLED=true
 FEEDBACK_SIGNAL_WINDOW_DAYS=30
 FEEDBACK_SIGNAL_MIN_SUPPORT=2
 FEEDBACK_SIGNAL_MAX_TERMS=3
+MAX_VLM_FIGURES_PER_ANSWER=5
+
+# ---- Agentic 证据门禁 ----
+AGENTIC_SUFFICIENCY_ENABLED=true
 EOF
 ```
 
@@ -609,10 +616,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，352 个用例）
+### 8.1 单元测试（pytest，368 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 352 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 368 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -624,6 +631,8 @@ BM25 分词与打分、RRF 融合、多篇均衡、证据预算两级裁剪（�
 **五个流水线入口的契约（`test_cli_entries.py`）**、**文档读取接口的白名单与路径穿越防护（`test_docs_report.py`）**、
 **上下文增强精排 / 多查询视角 / RRF 多视角融合（`test_rag_optimizations.py`）**、
 **索引侧章节上下文（`test_chunking.py`）**、**MMR 多样性 / 低置信触发 / 反馈信号衰减（`test_rag_techniques.py`）**、
+**章节/附录锚点检索侧（`test_anchor_sections.py`）**、**动态选图打分（`test_figure_selection.py`）**、
+**Agentic 充分性判定与证据合并（`test_agentic.py`）**、
 **Precision@k / MRR@k / Hit@k / Answer Relevancy（`test_eval_metrics.py`）**、
 **Embedding 身份绑定与元数据点隔离（`test_vector_identity.py`）**、
 **eval-diff 解析、退步判定与 CI 退出码（`test_eval_diff.py`）**、
@@ -704,7 +713,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 352 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 368 个（pytest；另有 1 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
