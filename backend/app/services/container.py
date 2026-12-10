@@ -58,15 +58,17 @@ def build_container(settings: Settings) -> Container:
     storage = LocalStorage(settings.upload_dir, settings.asset_dir, settings.parse_dir)
     devlog = DevLogService(settings.devlog_dir)
     pdf_parser = build_pdf_parser(settings, storage.asset_dir_for)
+    # 先建 embedder：它的身份要绑定向量集合，防止换模型后查错向量空间
+    embedder = build_embedder(settings)
 
     return Container(
         settings=settings,
         db=db,
         papers=PaperRepository(db),
         feedback=FeedbackRepository(db),
-        vector=build_vector_store(settings),
+        vector=build_vector_store(settings, embedder.identity()),
         bm25=BM25Index(),
-        embedder=build_embedder(settings),
+        embedder=embedder,
         reranker=build_reranker(settings),
         llm=build_llm(settings),
         vlm=build_vlm(settings),

@@ -18,6 +18,11 @@ logger = get_logger(__name__)
 # 这里用 uuid5 稳定派生，真实的 chunk_id 放在 payload 里带回来。
 UUID_NAMESPACE = uuid.UUID("6f5b1e2a-0c1d-5e6f-8a9b-0c1d2e3f4a5b")
 
+# 保留给「索引身份元数据」的点 ID：一个固定 UUID，不与任何 uuid5(chunk_id) 冲突
+# （uuid5 的输出取决于命名空间与输入，命中这个硬编码值的概率可忽略，且 search 会过滤它）。
+META_POINT_ID = "00000000-0000-0000-0000-000000000001"
+META_KEY = "_embedding_identity"
+
 
 def _point_id(chunk_id: str) -> str:
     return str(uuid.uuid5(UUID_NAMESPACE, chunk_id))
@@ -25,9 +30,14 @@ def _point_id(chunk_id: str) -> str:
 
 class VectorStore(ABC):
     name: str = "unknown"
+    # 由容器注入的 embedding 身份；写入/校验集合时带上，防止异模型向量混用
+    identity: str | None = None
+
+    def bind_identity(self, identity: str) -> None:
+        self.identity = identity
 
     @abstractmethod
-    def ensure_collection(self, dim: int) -> None: ...
+    def ensure_collection(self, dim: int, identity: str | None = None) -> None: ...
 
     @abstractmethod
     def upsert(
@@ -67,17 +77,31 @@ class QdrantStore(VectorStore):
         self.collection = collection
         self._dim: int | None = None
 
-    def ensure_collection(self, dim: int) -> None:
+    def ensure_collection(self, dim: int, identity: str | None = None) -> None:
+        """确保集合就绪，并在给出 identity 时校验向量空间身份。
+
+        借鉴 DeepTutor：embedding 的 model/dim/endpoint 必须绑定索引。
+        维度相同但模型不同的向量空间不兼容，继续查旧集合会静默返回错误结果——
+        因此身份不一致时重建集合（与维度不一致同等对待）。
+
+        identity 为 None 时保持旧行为：只校验维度，向后兼容已有调用与测试。
+        """
         qm = self._qm
         exists = self.client.collection_exists(self.collection)
         if exists:
             info = self.client.get_collection(self.collection)
             current = info.config.params.vectors
             current_dim = getattr(current, "size", None) or dim
-            if current_dim != dim:
-                # 维度变化（换了 Embedding 模型）→ 重建集合
-                logger.warning("vector_collection_dim_mismatch", extra={"extra_fields": {
-                    "collection": self.collection, "from": current_dim, "to": dim}})
+            stored_identity = self._read_identity()
+            mismatch_dim = current_dim != dim
+            # 旧索引没有身份元数据：不误删数据，补写当前身份即可
+            mismatch_identity = bool(identity and stored_identity and stored_identity != identity)
+            if mismatch_dim or mismatch_identity:
+                logger.warning("vector_collection_mismatch", extra={"extra_fields": {
+                    "collection": self.collection,
+                    "dim_from": current_dim, "dim_to": dim,
+                    "identity_from": stored_identity, "identity_to": identity,
+                    "reason": "dim" if mismatch_dim else "embedding_identity"}})
                 self.client.delete_collection(self.collection)
                 exists = False
         if not exists:
@@ -86,11 +110,36 @@ class QdrantStore(VectorStore):
                 vectors_config=qm.VectorParams(size=dim, distance=qm.Distance.COSINE),
             )
         self._dim = dim
+        if identity:
+            self._write_identity(identity, dim)
+
+    def _read_identity(self) -> str | None:
+        """读取索引身份元数据点；不存在返回 None（旧索引）。"""
+        try:
+            pts = self.client.retrieve(self.collection, ids=[META_POINT_ID], with_payload=True)
+            if not pts:
+                return None
+            value = (pts[0].payload or {}).get(META_KEY)
+            return str(value) if value else None
+        except Exception:  # noqa: BLE001 - 元数据缺失按旧索引处理
+            return None
+
+    def _write_identity(self, identity: str, dim: int) -> None:
+        qm = self._qm
+        self.client.upsert(
+            self.collection,
+            points=[qm.PointStruct(
+                id=META_POINT_ID,
+                vector=[0.0] * dim,
+                payload={META_KEY: identity, "_meta": True},
+            )],
+            wait=True,
+        )
 
     def upsert(self, items: Sequence[tuple[str, list[float], dict[str, Any]]], *, dim: int) -> None:
         if not items:
             return
-        self.ensure_collection(dim)
+        self.ensure_collection(dim, self.identity)
         qm = self._qm
         points = [
             qm.PointStruct(
@@ -115,16 +164,20 @@ class QdrantStore(VectorStore):
                 must=[qm.FieldCondition(key="paper_id", match=qm.MatchAny(any=paper_ids))]
             )
         try:
-            points = self._query(vector, top_k, flt)
+            # 多取一个：身份元数据点占用一个名额，不能让它挤掉真实证据
+            points = self._query(vector, top_k + 1, flt)
         except Exception as exc:  # noqa: BLE001 - 向量库异常统一降级
             logger.warning("qdrant_search_failed", extra={"extra_fields": {"error": str(exc)}})
             return []
         out: list[tuple[str, float]] = []
         for p in points:
-            cid = (p.payload or {}).get("chunk_id")
+            payload = p.payload or {}
+            if payload.get("_meta"):  # 跳过索引身份元数据点，绝不作为证据返回
+                continue
+            cid = payload.get("chunk_id")
             if cid:
                 out.append((str(cid), float(p.score)))
-        return out
+        return out[:top_k]
 
     def _query(self, vector: list[float], top_k: int, flt) -> list:
         """兼容 qdrant-client 新旧两代 API。
@@ -168,7 +221,9 @@ class QdrantStore(VectorStore):
     def count(self) -> int:
         if not self._collection_ready():
             return 0
-        return int(self.client.count(self.collection, exact=False).count)
+        total = int(self.client.count(self.collection, exact=False).count)
+        # 身份元数据点不是业务文档，不能让健康页/CLI 多报一篇
+        return max(0, total - 1) if self._read_identity() else total
 
     def _collection_ready(self) -> bool:
         try:
@@ -186,17 +241,30 @@ class MemoryStore(VectorStore):
         self._vectors: dict[str, list[float]] = {}
         self._payloads: dict[str, dict[str, Any]] = {}
         self._dim: int | None = None
+        self._data_identity: str | None = None  # 已写入向量所用的身份
 
-    def ensure_collection(self, dim: int) -> None:
-        if self._dim is not None and self._dim != dim and self._vectors:
+    def ensure_collection(self, dim: int, identity: str | None = None) -> None:
+        # 身份变化或维度变化时清空内存库（进程内不会跨模型复用，但保持一致语义）。
+        # 必须拿 _data_identity（上次写入时的身份）比对，而不是 self.identity——
+        # 后者会被 bind_identity 提前改写，用它比对等于自己比自己，检测不到变化。
+        if self._vectors and (
+            self._dim != dim
+            or (identity and self._data_identity and identity != self._data_identity)
+        ):
             self._vectors.clear()
             self._payloads.clear()
+            self._data_identity = None
+        if identity:
+            self.identity = identity
+        # 记录本次写入所用的身份（upsert 紧跟其后写入，这里先记下）
+        if identity and not self._data_identity:
+            self._data_identity = identity
         self._dim = dim
 
     def upsert(self, items: Sequence[tuple[str, list[float], dict[str, Any]]], *, dim: int) -> None:
         if not items:
             return
-        self.ensure_collection(dim)
+        self.ensure_collection(dim, self.identity)
         for cid, vec, payload in items:
             self._vectors[cid] = vec
             self._payloads[cid] = payload
@@ -236,24 +304,33 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / (math.sqrt(na) * math.sqrt(nb))
 
 
-def build_vector_store(settings) -> VectorStore:
-    """按配置构建向量仓储，失败自动降级。"""
+def build_vector_store(settings, identity: str | None = None) -> VectorStore:
+    """按配置构建向量仓储，失败自动降级。
+
+    identity 为 embedding 空间身份（来自 embedder.identity()），绑定后集合会在
+    模型身份变化时重建，避免异模型向量混用导致检索静默失效。
+    """
     mode = settings.QDRANT_MODE
     if mode == "memory":
-        return MemoryStore()
+        store = MemoryStore()
+        store.bind_identity(identity or "")
+        return store
     try:
         if mode == "server" and settings.QDRANT_URL:
             store = QdrantStore(url=settings.QDRANT_URL)
         else:
             store = QdrantStore(path=str(settings.qdrant_path))
-        store.ensure_collection(settings.EMBED_DIM)
+        store.bind_identity(identity or "")
+        store.ensure_collection(settings.EMBED_DIM, store.identity)
         return store
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "vector_store_fallback",
             extra={"extra_fields": {"reason": str(exc), "fallback": "memory"}},
         )
-        return MemoryStore()
+        fallback = MemoryStore()
+        fallback.bind_identity(identity or "")
+        return fallback
 
 
 __all__ = ["VectorStore", "QdrantStore", "MemoryStore", "build_vector_store"]

@@ -21,6 +21,17 @@ class Embedder(ABC):
     name: str = "unknown"
     dim: int = 1024
 
+    def identity(self) -> str:
+        """向量空间身份：provider + 具体模型 + 维度。
+
+        借鉴 DeepTutor 的 embedding identity 约束：同一份向量索引只能用产出它的
+        embedding 配置查询。换模型后即使维度相同（如两个 1024 维模型 / hash↔bge），
+        向量空间也已改变，继续查旧集合会静默返回错误结果。调用方据此校验集合身份。
+        具体模型名能拿到就带上（BGE-M3），拿不到就用 provider 名（hash）。
+        """
+        model = getattr(self, "_model_name", None) or getattr(self, "_model", None) or ""
+        return f"{self.name}:{model}:{self.dim}"
+
     @abstractmethod
     def embed_sync(self, texts: list[str]) -> list[list[float]]: ...
 
