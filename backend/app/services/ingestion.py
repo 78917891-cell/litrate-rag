@@ -150,6 +150,34 @@ class IngestionService:
             )
             raise
 
+    async def reindex(self, paper_id: str) -> int:
+        """不重解析 PDF，用已入库 elements 重建分块与索引。
+
+        用途：分块/索引策略升级后（例如新增章节上下文头），无需重新上传论文，
+        也无需再次调用 VLM/LLM；只重跑分块、embedding 与 BM25 重建。
+        """
+        async with self._lock:
+            paper = self.c.papers.get(paper_id)
+            if paper is None:
+                raise FileNotFoundError(f"论文不存在：{paper_id}")
+            elements = self.c.papers.list_elements(paper_id)
+            if not elements:
+                raise ValueError(f"论文没有可重建的版面元素：{paper_id}")
+
+            chunks = build_chunks(elements, paper_id, paper.title)
+            await self._index_chunks(paper_id, chunks)
+            rebuilt = rebuild_bm25(self.c)
+            self.c.devlog.record(
+                "reindex",
+                provider=self.c.embedder.name,
+                model=getattr(self.c.embedder, "_model_name", self.c.embedder.name),
+                prompt=f"[Reindex] {paper_id} elements={len(elements)}",
+                output=f"chunks={sum(1 for c in chunks if c.indexed)} bm25={rebuilt}",
+                paper_id=paper_id,
+                tags=["ingestion", "reindex"],
+            )
+            return rebuilt
+
     # ------------------------------------------------------------------ 解析（带缓存与回退）
     async def _parse_document(self, paper_id: str, paper: Paper) -> tuple[ParsedDocument, bool]:
         content_hash = paper.content_hash

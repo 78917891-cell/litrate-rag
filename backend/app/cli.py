@@ -3,6 +3,8 @@
 用法（在 backend 目录执行）：
     python -m app.cli info
     python -m app.cli ingest a.pdf b.pdf
+    python -m app.cli reindex            # 重建所有 ready 论文的索引
+    python -m app.cli reindex -p <paper_id>
     python -m app.cli ask "这篇论文的核心方法是什么"
     python -m app.cli export-log ../docs/PROMPT_LOG_generated.md
 """
@@ -69,6 +71,34 @@ def cmd_ingest(args) -> int:
     return 0 if ok else 1
 
 
+def cmd_reindex(args) -> int:
+    """按当前分块策略重建索引（不重新解析 PDF、不调用 VLM/LLM）。"""
+    c = _container()
+    from app.services.ingestion import IngestionService
+
+    service = IngestionService(c)
+    if args.paper:
+        targets = list(args.paper)
+    else:
+        targets = [p.paper_id for p in c.papers.list_all() if p.status == "ready"]
+    if not targets:
+        print("没有可重建的论文（可用 -p 指定 paper_id）")
+        c.close()
+        return 0
+
+    ok = 0
+    for paper_id in targets:
+        try:
+            n = asyncio.run(service.reindex(paper_id))
+            print(f"[ok] {paper_id} -> BM25 {n} 篇文档")
+            ok += 1
+        except Exception as exc:  # noqa: BLE001 - 单篇失败不阻断其余论文
+            print(f"[fail] {paper_id}: {exc}")
+    print(f"完成：{ok}/{len(targets)} 篇重建")
+    c.close()
+    return 0 if ok else 1
+
+
 def cmd_ask(args) -> int:
     c = _container()
     from app.schemas.chat import ChatRequest
@@ -113,6 +143,10 @@ def main() -> int:
     p_ingest = sub.add_parser("ingest", help="导入 PDF 论文")
     p_ingest.add_argument("files", nargs="+")
     p_ingest.set_defaults(func=cmd_ingest)
+
+    p_reindex = sub.add_parser("reindex", help="按当前策略重建分块与索引（不重解析 PDF）")
+    p_reindex.add_argument("-p", "--paper", action="append", default=[])
+    p_reindex.set_defaults(func=cmd_reindex)
 
     p_ask = sub.add_parser("ask", help="对论文提问（可选 -p 指定论文）")
     p_ask.add_argument("question")

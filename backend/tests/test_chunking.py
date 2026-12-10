@@ -22,6 +22,36 @@ def test_text_chunks_keep_parent_link():
     assert not parents[0].indexed  # 父块不直接入索引
 
 
+def test_child_index_text_carries_title_and_section_header():
+    """索引侧章节上下文：BM25 / Embedding 在召回阶段就能看到标题与章节。"""
+    els = [
+        _el(
+            "x1", ElementType.text,
+            "Dense prediction tasks require fine detail. " * 8,
+            section_path="4.2 Experiments",
+        )
+    ]
+    chunks = build_chunks(els, "p1", "Adaptive Segmentation")
+    child = [c for c in chunks if c.role == "child"][0]
+    assert child.text.startswith("《Adaptive Segmentation》 | 章节 4.2 Experiments")
+    assert "Dense prediction tasks require fine detail" in child.text
+    assert "论文" not in child.text  # 防「论文」查询污染
+
+
+def test_multimodal_index_text_carries_section_header():
+    els = [
+        _el(
+            "t1", ElementType.table,
+            "Table 1: Main results. Method | mIoU\nA | 45.2",
+            page=3, section_path="3.1 Results",
+        )
+    ]
+    chunks = build_chunks(els, "p1", "Adaptive Segmentation")
+    table = [c for c in chunks if c.element_type is ElementType.table][0]
+    assert "章节 3.1 Results" in table.text
+    assert "Main results" in table.text
+
+
 def test_multimodal_elements_become_own_chunks():
     els = [
         _el("x1", ElementType.text, "Method description. " * 10),

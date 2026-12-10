@@ -4,7 +4,8 @@
   1. 先按「章节路径」把正文聚成父块；
   2. 父块内部再按句子边界切成子块（用于召回）；
   3. 子块记录父块 ID，检索命中子块后可向上扩展父块拿完整上下文；
-  4. 图 / 表 / 公式各自独立成块，挂在所属章节的父块下。
+  4. 图 / 表 / 公式各自独立成块，挂在所属章节的父块下；
+  5. 子块的可索引文本前置标题与章节路径，让召回阶段也吃到结构上下文。
 """
 from __future__ import annotations
 
@@ -116,6 +117,32 @@ def _tail_overlap(buffer: list[str]) -> str:
     return last[-CHILD_OVERLAP_CHARS:]
 
 
+def _context_header(title: str, section_path: str) -> str:
+    """生成索引上下文头。
+
+    借鉴 Contextual Chunk Headers：把标题与章节路径前置进被索引文本，让 BM25
+    和 Embedding 在召回阶段就能利用结构信息，而不只依赖 rerank 阶段补上下文。
+
+    注意：这里刻意不写「论文」二字，避免任何含「论文」的查询把所有块错误抬升
+    （与图表归属文本的污染防护保持一致）。
+    """
+    parts: list[str] = []
+    if title and title.strip():
+        parts.append(f"《{title.strip()[:80]}》")
+    if section_path and section_path.strip():
+        parts.append(f"章节 {section_path.strip()[:120]}")
+    return " | ".join(parts)
+
+
+def _with_index_header(text: str, *, title: str, section_path: str) -> str:
+    """给可索引文本加章节头；无上下文时原样返回。"""
+    header = _context_header(title, section_path)
+    body = (text or "").strip()
+    if not header:
+        return body
+    return f"{header}\n{body}" if body else header
+
+
 def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> list[Chunk]:
     chunks: list[Chunk] = []
     seq = 0
@@ -157,10 +184,12 @@ def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> lis
             nonlocal buffer, buffer_len, seq
             if not buffer:
                 return
-            text = " ".join(buffer).strip()
-            if len(text) < 12:
+            body = " ".join(buffer).strip()
+            if len(body) < 12:
                 buffer, buffer_len = [], 0
                 return
+            # 索引侧上下文：标题 + 章节路径进入 text，BM25 与 Embedding 都能吃到
+            text = _with_index_header(body, title=title, section_path=section_path)
             seq += 1
             chunks.append(
                 Chunk(
@@ -194,11 +223,14 @@ def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> lis
                 elif el.element_type is ElementType.table:
                     m = TABLE_NO_RE.search(el.caption or el.text or "")
                     table_no = m.group(1) if m else ""
+                indexed_text = _with_index_header(
+                    _indexable(el, title=title), title=title, section_path=section_path
+                )
                 chunks.append(
                     Chunk(
                         chunk_id=f"{paper_id}-c{seq}",
                         paper_id=paper_id,
-                        text=_indexable(el, title=title),
+                        text=indexed_text,
                         element_id=el.element_id,
                         parent_chunk_id=parent_id,
                         role="child",
@@ -210,7 +242,7 @@ def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> lis
                         figure_no=figure_no,
                         table_no=table_no,
                         ref_anchors=[],
-                        token_estimate=estimate_tokens(_indexable(el, title=title)),
+                        token_estimate=estimate_tokens(indexed_text),
                     )
                 )
                 continue
