@@ -96,6 +96,10 @@ class RetrievalTrace(BaseModel):
     evidence_tokens: int = 0
     noise_filtered: int = 0  # 被置信门控丢弃的噪声候选数量
     gate_threshold: float = 0.0  # 置信门控阈值（最高分 × 门控比）
+    adaptive_recall: bool = False  # 是否触发低置信补召回
+    adaptive_reason: str = ""  # 补召回触发原因
+    adaptive_gain: int = 0  # 补召回后有效证据净增
+    feedback_terms: list[str] = Field(default_factory=list)  # 由差评反馈复用的检索词
     candidates: list[TraceCandidate] = Field(default_factory=list)
 
 

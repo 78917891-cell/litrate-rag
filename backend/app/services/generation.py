@@ -201,6 +201,10 @@ class GenerationService:
             evidence_tokens=sum(estimate_tokens(b) for b in (blocks or [])),
             noise_filtered=outcome.noise_filtered,
             gate_threshold=round(outcome.gate_threshold, 6),
+            adaptive_recall=getattr(outcome, "adaptive_recall", False),
+            adaptive_reason=getattr(outcome, "adaptive_reason", ""),
+            adaptive_gain=getattr(outcome, "adaptive_gain", 0),
+            feedback_terms=list(getattr(outcome, "feedback_terms", [])),
             candidates=candidates,
         )
 

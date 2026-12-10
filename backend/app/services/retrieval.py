@@ -7,12 +7,18 @@ import time
 from dataclasses import dataclass, field
 
 from app.domain.entities import Chunk, Element, ElementType, Hit
+from app.pipelines.feedback_signals import collect_feedback_terms
 from app.pipelines.lexicon import expand_query
 from app.pipelines.query_plan import classify_intent, multi_query_views
+from app.repositories.bm25_repo import tokenize
 from app.services.container import Container
 from app.schemas.chat import Evidence, StageInfo
 
 RERANK_CANDIDATES = 40
+# Dartboard Retrieval 思路的轻量版：相关性权重 0.72，冗余惩罚 0.28。
+# 不用 LLM/向量相似度外挂，复用 BM25 分词做词面 Jaccard，降级模式也可用。
+MMR_LAMBDA = 0.72
+MMR_TEXT_CHARS = 600
 
 # 查询里出现的图/表/公式引用：用来触发"正文分析句 + 原图 + caption"三件套联动召回
 _ANCHOR_Q_RE = re.compile(
@@ -45,6 +51,31 @@ def _anchor_surface(kind: str, number: str) -> str:
     return f"equation {number} formula {number}"
 
 
+def _boost_anchor(
+    fused: list[tuple[str, float]],
+    chunk_map: dict[str, Chunk],
+    anchor: tuple[str, str] | None,
+) -> list[tuple[str, float]]:
+    """把引用了同一图/表/公式的正文块与图表块一起抬升（可复用于补召回轮）。"""
+    if not anchor:
+        return fused
+    kind, number = anchor
+    ak = f"{kind}{number}"
+    boosted: list[tuple[str, float]] = []
+    for cid, score in fused:
+        chunk = chunk_map.get(cid)
+        hit = False
+        if chunk is not None:
+            if ak in (chunk.ref_anchors or []):
+                hit = True
+            if kind == "fig" and chunk.figure_no == number:
+                hit = True
+            if kind == "table" and chunk.table_no == number:
+                hit = True
+        boosted.append((cid, score + (0.25 if hit else 0.0)))
+    return sorted(boosted, key=lambda x: x[1], reverse=True)
+
+
 @dataclass
 class RetrievalOutcome:
     hits: list[Hit]
@@ -57,11 +88,100 @@ class RetrievalOutcome:
     # 置信门控：精排分低于「最高分 × 门控比」的噪声候选被丢弃的数量
     noise_filtered: int = 0
     gate_threshold: float = 0.0
+    # 低置信自适应补召回：是否触发、触发原因、有效证据净增
+    adaptive_recall: bool = False
+    adaptive_reason: str = ""
+    adaptive_gain: int = 0
+    # 反馈闭环：本次从近期差评复用、且只追加到 BM25 的检索词
+    feedback_terms: list[str] = field(default_factory=list)
 
 
 class RetrievalService:
     def __init__(self, container: Container) -> None:
         self.c = container
+
+    def _build_candidates(
+        self,
+        fused: list[tuple[str, float]],
+        chunk_map: dict[str, Chunk],
+        dense: list[tuple[str, float]],
+        sparse: list[tuple[str, float]],
+        *,
+        max_items: int = RERANK_CANDIDATES,
+    ) -> list[Hit]:
+        candidates: list[Hit] = []
+        for rank, (cid, score) in enumerate(fused[:max_items], start=1):
+            chunk = chunk_map.get(cid)
+            if chunk is None:
+                continue
+            candidates.append(
+                Hit(
+                    chunk=chunk,
+                    fused_score=score,
+                    dense_rank=_rank_of(dense, cid),
+                    sparse_rank=_rank_of(sparse, cid),
+                )
+            )
+        return candidates
+
+    async def _rerank_candidates(self, candidates: list[Hit], query: str) -> list[Hit]:
+        """精排候选阶梯；父块上下文只取一次，供上下文增强精排复用。"""
+        if not candidates:
+            return []
+        parent_ids = [h.chunk.parent_chunk_id for h in candidates if h.chunk.parent_chunk_id]
+        parent_map = self.c.papers.get_chunks(parent_ids) if parent_ids else {}
+        docs = [self._doc_of(h, parent_map=parent_map) for h in candidates]
+        ranked = await self.c.reranker.rerank(query, docs, len(candidates))
+        ladder = [candidates[i] for i, _ in ranked]
+        for score, hit in zip([s for _, s in ranked], ladder):
+            hit.rerank_score = score
+        return ladder
+
+    async def _adaptive_recall_round(
+        self,
+        *,
+        expanded: str,
+        sparse_query: str,
+        paper_ids: list[str] | None,
+        settings,
+        anchor: tuple[str, str] | None,
+        vec: list[float],
+        reason: str,
+    ) -> tuple[list[Hit], float, int, StageInfo]:
+        """低置信时按更大深度重召回一轮，并复用同一套融合/去冗余/精排逻辑。"""
+        depth = max(2, getattr(settings, "ADAPTIVE_RECALL_DEPTH_FACTOR", 2))
+        dense_depth = settings.TOP_K_DENSE * depth
+        sparse_depth = settings.TOP_K_SPARSE * depth
+        t = time.perf_counter()
+
+        dense2 = await asyncio.to_thread(
+            self.c.vector.search, vec, dense_depth, paper_ids
+        )
+        sparse2 = await asyncio.to_thread(
+            self.c.bm25.search, sparse_query, sparse_depth, paper_ids
+        )
+        fused2 = _rrf(dense2, sparse2, k=settings.RRF_K)
+        chunk_map2: dict[str, Chunk] = self.c.papers.get_chunks([cid for cid, _ in fused2])
+        fused2 = _diversify_by_paper(fused2, chunk_map2)
+        fused2 = _boost_anchor(fused2, chunk_map2, anchor)
+        fused2 = _mmr_rerank(fused2, chunk_map2, max_items=RERANK_CANDIDATES)
+
+        candidates2 = self._build_candidates(fused2, chunk_map2, dense2, sparse2)
+        ladder2 = await self._rerank_candidates(candidates2, expanded)
+        gate = settings.EVIDENCE_CONFIDENCE_GATE
+        gate_threshold2 = (
+            max((h.rerank_score for h in ladder2), default=0.0) * gate if gate > 0 else 0.0
+        )
+        gated2, noise2 = _apply_confidence_gate(ladder2, gate_threshold2)
+        stage = StageInfo(
+            name="adaptive_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=(
+                f"触发原因：{reason}；召回深度 ×{depth} "
+                f"({settings.TOP_K_DENSE}/{settings.TOP_K_SPARSE} → {dense_depth}/{sparse_depth})；"
+                f"重筛后 {len(gated2)} 条有效证据"
+            ),
+        )
+        return gated2, gate_threshold2, noise2, stage
 
     async def retrieve(
         self, query: str, paper_ids: list[str] | None = None, top_k: int | None = None
@@ -78,20 +198,36 @@ class RetrievalService:
         anchor = _detect_anchor(query)
         if anchor:
             kind, number = anchor
-            ak = f"{kind}{number}"
             expanded = f"{expanded} {_anchor_surface(kind, number)}"
             stages.append(
                 StageInfo(name="anchor_link", elapsed_ms=0,
                           detail=f"检测到引用锚点 {kind} {number}，联动正文分析句+原图+caption")
             )
-        else:
-            ak = ""
 
         if lex_hits:
             stages.append(
                 StageInfo(name="query_expand", elapsed_ms=0,
                           detail=f"双语扩展：{'、'.join(lex_hits[:6])}")
             )
+
+        # 0.7) 反馈闭环：近期相似差评共同认可的检索词只追加到 BM25，
+        # 不改 dense query，避免单条反馈改变用户问题的语义向量。
+        feedback_terms, feedback_meta = collect_feedback_terms(
+            getattr(self.c, "feedback", None), query,
+            window_days=getattr(settings, "FEEDBACK_SIGNAL_WINDOW_DAYS", 30),
+            min_support=getattr(settings, "FEEDBACK_SIGNAL_MIN_SUPPORT", 2),
+            max_terms=getattr(settings, "FEEDBACK_SIGNAL_MAX_TERMS", 3)
+            if getattr(settings, "FEEDBACK_SIGNAL_ENABLED", True) else 0,
+        )
+        sparse_query = f"{expanded} {' '.join(feedback_terms)}".strip() if feedback_terms else expanded
+        if feedback_terms:
+            stages.append(StageInfo(
+                name="feedback_loop", elapsed_ms=0,
+                detail=(
+                    f"复用 {feedback_meta.get('similar', 0)} 条相似差评的词："
+                    f"{'、'.join(feedback_terms)}（仅进 BM25，≥2 条支持才启用）"
+                ),
+            ))
 
         # 1) 稠密向量召回
         t = time.perf_counter()
@@ -128,7 +264,7 @@ class RetrievalService:
         # 2) BM25 稀疏召回
         t = time.perf_counter()
         sparse = await asyncio.to_thread(
-            self.c.bm25.search, expanded, settings.TOP_K_SPARSE, list(paper_ids) if paper_ids else None
+            self.c.bm25.search, sparse_query, settings.TOP_K_SPARSE, list(paper_ids) if paper_ids else None
         )
         stages.append(StageInfo(name="bm25_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
                                 detail=f"{len(sparse)} hits"))
@@ -145,47 +281,21 @@ class RetrievalService:
 
         # 4.5) 锚点联动：把"正文里引用了该图/表/公式的句子"与对应图/表块一起抬升，
         # 确保当用户问"Figure 3"时，正文分析句 + 原图 + caption 三件套同时进入候选
-        if anchor:
-            boosted: list[tuple[str, float]] = []
-            for cid, score in fused:
-                chunk = chunk_map.get(cid)
-                hit = False
-                if chunk is not None:
-                    if ak in (chunk.ref_anchors or []):
-                        hit = True
-                    if anchor[0] == "fig" and chunk.figure_no == anchor[1]:
-                        hit = True
-                    if anchor[0] == "table" and chunk.table_no == anchor[1]:
-                        hit = True
-                boosted.append((cid, score + (0.25 if hit else 0.0)))
-            fused = sorted(boosted, key=lambda x: x[1], reverse=True)
+        fused = _boost_anchor(fused, chunk_map, anchor)
 
-        candidates: list[Hit] = []
-        for rank, (cid, score) in enumerate(fused[:RERANK_CANDIDATES], start=1):
-            chunk = chunk_map.get(cid)
-            if chunk is None:
-                continue
-            candidates.append(
-                Hit(
-                    chunk=chunk,
-                    fused_score=score,
-                    dense_rank=_rank_of(dense, cid),
-                    sparse_rank=_rank_of(sparse, cid),
-                )
-            )
+        # 4.7) 相关性 + 多样性联合排序：抑制近似重复块霸榜（Dartboard 轻量版）。
+        # 放在论文轮询交织与锚点抬升之后，避免把"锚点三件套"误判为冗余。
+        before_mmr = len(fused)
+        fused = _mmr_rerank(fused, chunk_map, max_items=RERANK_CANDIDATES)
+        stages.append(StageInfo(
+            name="diversity_rank", elapsed_ms=0,
+            detail=f"MMR λ={MMR_LAMBDA}：{before_mmr} → {len(fused)} 候选，抑制重复块",
+        ))
 
         # 5) CrossEncoder 精排：取回完整阶梯，前 k 条作为最终证据
         t = time.perf_counter()
-        ladder: list[Hit] = []
-        if candidates:
-            # 父块上下文只取一次，供上下文增强精排复用（生成侧仍会再取，互不干扰）
-            parent_ids = [h.chunk.parent_chunk_id for h in candidates if h.chunk.parent_chunk_id]
-            parent_map = self.c.papers.get_chunks(parent_ids) if parent_ids else {}
-            docs = [self._doc_of(h, parent_map=parent_map) for h in candidates]
-            ranked = await self.c.reranker.rerank(expanded, docs, len(candidates))
-            ladder = [candidates[i] for i, _ in ranked]
-            for score, hit in zip([s for _, s in ranked], ladder):
-                hit.rerank_score = score
+        candidates = self._build_candidates(fused, chunk_map, dense, sparse)
+        ladder = await self._rerank_candidates(candidates, expanded)
 
         # 5.5) 置信门控：精排分低于「最高分 × 门控比」的噪声候选直接丢弃（不送 VLM/生成），
         # 降低普通 RAG 因无门控而把无关段落强行拼进答案的风险
@@ -193,12 +303,42 @@ class RetrievalService:
         max_score = max((h.rerank_score for h in ladder), default=0.0)
         gate_threshold = max_score * gate if gate > 0 else 0.0
         ladder, noise_filtered = _apply_confidence_gate(ladder, gate_threshold)
+
+        # 5.6) 低置信自适应补召回（Adaptive/Reliable RAG 思想，纯规则实现）：
+        # 证据条数不足或最高分过低时，扩大召回深度重筛一次；仅在确有增益时采用。
+        adaptive_recall = False
+        adaptive_reason = ""
+        adaptive_gain = 0
+        min_evidence = getattr(settings, "ADAPTIVE_RECALL_MIN_EVIDENCE", 2)
+        score_threshold = getattr(settings, "ADAPTIVE_RECALL_SCORE_THRESHOLD", 0.20)
+        needs, reason = _needs_adaptive_recall(
+            ladder, k, min_evidence=min_evidence, score_threshold=score_threshold
+        )
+        if needs and getattr(settings, "ADAPTIVE_RECALL_ENABLED", True):
+            retry, threshold2, noise2, stage = await self._adaptive_recall_round(
+                expanded=expanded,
+                sparse_query=sparse_query,
+                paper_ids=list(paper_ids) if paper_ids else None,
+                settings=settings,
+                anchor=anchor,
+                vec=vec,
+                reason=reason,
+            )
+            stages.append(stage)
+            increased = len(retry) > len(ladder)
+            higher_top = bool(retry) and retry[0].rerank_score > max_score and len(retry) >= len(ladder)
+            if increased or higher_top:
+                adaptive_gain = len(retry) - len(ladder)
+                ladder, gate_threshold, noise_filtered = retry, threshold2, noise2
+                adaptive_recall, adaptive_reason = True, reason
+
         hits = ladder[:k]
         stages.append(StageInfo(
             name="rerank",
             elapsed_ms=int((time.perf_counter() - t) * 1000),
             detail=f"{self.c.reranker.name} → {len(hits)} evidences"
-            + (f"；门控丢弃 {noise_filtered} 条噪声候选" if noise_filtered else ""),
+            + (f"；门控丢弃 {noise_filtered} 条噪声候选" if noise_filtered else "")
+            + (f"；自适应补召回 +{adaptive_gain} 条" if adaptive_recall else ""),
         ))
 
         # 检索过程本身也留痕：没有 LLM 时，这条记录就是链路可复现的主要证据
@@ -206,7 +346,7 @@ class RetrievalService:
             "retrieve",
             provider=f"{self.c.embedder.name}+{self.c.reranker.name}",
             model=f"{getattr(self.c.embedder, '_model_name', self.c.embedder.name)}",
-            prompt=f"[Retrieve] {query}" + (f" → 扩展：{expanded}" if expanded != query else ""),
+            prompt=f"[Retrieve] {query}" + (f" → 扩展：{sparse_query}" if sparse_query != query else ""),
             output="\n".join(
                 f"#{i + 1} score={h.rerank_score or h.fused_score:.4f} "
                 f"[{h.chunk.element_type.value}] p{h.chunk.page} {h.chunk.text[:120]}"
@@ -222,10 +362,14 @@ class RetrievalService:
             stages=stages,
             query_used=query,
             expand_terms=list(lex_hits),
-            expanded_query=expanded,
+            expanded_query=sparse_query,
             candidates=ladder,
             noise_filtered=noise_filtered,
             gate_threshold=gate_threshold,
+            adaptive_recall=adaptive_recall,
+            adaptive_reason=adaptive_reason,
+            adaptive_gain=adaptive_gain,
+            feedback_terms=feedback_terms,
         )
 
     def _doc_of(self, hit: Hit, *, parent_map: dict[str, Chunk] | None = None) -> str:
@@ -311,6 +455,66 @@ def _rank_of(pairs: list[tuple[str, float]], cid: str) -> int | None:
     return None
 
 
+def _jaccard(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def _mmr_rerank(
+    fused: list[tuple[str, float]],
+    chunk_map: dict[str, Chunk],
+    *,
+    lamb: float = MMR_LAMBDA,
+    max_items: int = RERANK_CANDIDATES,
+) -> list[tuple[str, float]]:
+    """相关性 + 多样性联合排序（Dartboard Retrieval 的轻量规则版）。
+
+    已有的 _diversify_by_paper 只解决「单篇论文霸榜」；这里再解决「同一段话的
+    近似块霸榜」：用 BM25 分词后的 Jaccard 作冗余惩罚，逐轮挑
+        MMR = λ × 归一化 RRF 分 − (1−λ) × 与已选块的最大相似度
+    纯规则、零模型调用，Passthrough 降级链路同样可用。
+    """
+    if not fused:
+        return []
+    lamb = min(1.0, max(0.0, lamb))
+    if len(fused) == 1 or lamb >= 1.0 or lamb <= 0.0:
+        return fused[:max_items]
+
+    scores = [score for _, score in fused]
+    lo, hi = min(scores), max(scores)
+    span = hi - lo
+
+    remaining: list[tuple[str, float, float, set[str], int]] = []
+    for idx, (cid, score) in enumerate(fused):
+        chunk = chunk_map.get(cid)
+        if chunk is None:
+            continue
+        norm = (score - lo) / span if span > 0 else 1.0
+        toks = set(tokenize(f"{chunk.section_path} {chunk.text[:MMR_TEXT_CHARS]}"))
+        remaining.append((cid, score, norm, toks, idx))
+    if not remaining:
+        return []
+
+    selected: list[tuple[str, float, float, set[str], int]] = []
+    while remaining and len(selected) < max_items:
+        best = None
+        best_key: tuple[float, float, int] | None = None
+        for item in remaining:
+            _, _, norm, toks, idx = item
+            redundancy = max((_jaccard(toks, s[3]) for s in selected), default=0.0)
+            mmr = lamb * norm - (1.0 - lamb) * redundancy
+            key = (mmr, norm, -idx)  # 同分时保序，避免结果随 dict 顺序漂移
+            if best_key is None or key > best_key:
+                best, best_key = item, key
+        if best is None:
+            break
+        selected.append(best)
+        remaining.remove(best)
+
+    return [(cid, score) for cid, score, _, _, _ in selected]
+
+
 def _apply_confidence_gate(
     ladder: list[Hit], gate_threshold: float
 ) -> tuple[list[Hit], int]:
@@ -323,6 +527,21 @@ def _apply_confidence_gate(
     gated = [h for h in ladder if h.rerank_score >= gate_threshold]
     noise_filtered = len(ladder) - len(gated)
     return (gated or ladder[:1]), noise_filtered
+
+
+def _needs_adaptive_recall(
+    gated: list[Hit], k: int, *, min_evidence: int = 2, score_threshold: float = 0.20
+) -> tuple[bool, str]:
+    """判断是否低置信：证据过少或最高精排分过低。原因写进 trace，便于复盘。"""
+    if not gated:
+        return True, "置信门控后无可用证据"
+    need = max(1, min(k, min_evidence))
+    if len(gated) < need:
+        return True, f"门控后仅 {len(gated)} 条证据，少于 {need} 条"
+    top = max((h.rerank_score for h in gated), default=0.0)
+    if score_threshold > 0 and top < score_threshold:
+        return True, f"最高精排分 {top:.3f} 低于低置信阈值 {score_threshold:.3f}"
+    return False, ""
 
 
 TEXT_MARKER_RE = re.compile(r"^\[(figure|table|formula)\]\s*", re.I)

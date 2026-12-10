@@ -78,7 +78,20 @@ class Settings(BaseSettings):
     # 证据置信门控：精排分低于「最高分 × 该比例」的候选直接丢弃（不送 VLM/生成），
     # 降低噪声证据被强行生成答案的风险；设为 0 关闭门控。普通 RAG 常因无门控而召回无关段落。
     EVIDENCE_CONFIDENCE_GATE: float = 0.10
+    # 低置信自适应补召回：门控后证据过少 / 最高精排分过低时，按更大深度重召回一次。
+    # 纯规则触发，不调用 LLM；设为 0/False 可关闭。
+    ADAPTIVE_RECALL_ENABLED: bool = True
+    ADAPTIVE_RECALL_MIN_EVIDENCE: int = 2
+    ADAPTIVE_RECALL_SCORE_THRESHOLD: float = 0.20
+    ADAPTIVE_RECALL_DEPTH_FACTOR: int = 2
     MAX_VLM_FIGURES: int = 3
+
+    # ---------- 反馈闭环 ----------
+    # 差评里的检索词复用：最少 2 条相似差评支持、只看最近 30 天、最多追加 3 个词。
+    FEEDBACK_SIGNAL_ENABLED: bool = True
+    FEEDBACK_SIGNAL_WINDOW_DAYS: int = 30
+    FEEDBACK_SIGNAL_MIN_SUPPORT: int = 2
+    FEEDBACK_SIGNAL_MAX_TERMS: int = 3
     # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
     CACHE_ENABLED: bool = True
 
@@ -97,6 +110,24 @@ class Settings(BaseSettings):
     def _check_positive(cls, v: int) -> int:
         if v <= 0:
             raise ValueError("该配置项必须为正整数")
+        return v
+
+    @field_validator(
+        "ADAPTIVE_RECALL_MIN_EVIDENCE", "ADAPTIVE_RECALL_DEPTH_FACTOR",
+        "FEEDBACK_SIGNAL_WINDOW_DAYS", "FEEDBACK_SIGNAL_MIN_SUPPORT",
+        "FEEDBACK_SIGNAL_MAX_TERMS",
+    )
+    @classmethod
+    def _check_adaptive_positive(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("自适应/反馈配置的数量必须为正整数")
+        return v
+
+    @field_validator("EVIDENCE_CONFIDENCE_GATE", "ADAPTIVE_RECALL_SCORE_THRESHOLD")
+    @classmethod
+    def _check_ratio(cls, v: float) -> float:
+        if not 0.0 <= v <= 1.0:
+            raise ValueError("比例配置必须在 0~1 之间")
         return v
 
     @field_validator("TOP_K_DENSE", "TOP_K_SPARSE", "RERANK_TOP_K")

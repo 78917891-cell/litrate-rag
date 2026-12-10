@@ -46,6 +46,10 @@ def print_result(out, verbose: bool) -> None:
         print(f"扩展查询  : {out.expanded_query}")
     if out.expand_terms:
         print(f"命中词典  : {', '.join(out.expand_terms[:8])}")
+    if getattr(out, "feedback_terms", None):
+        print(f"反馈复用  : {', '.join(out.feedback_terms[:8])}")
+    if getattr(out, "adaptive_recall", False):
+        print(f"自适应补召回: {out.adaptive_reason}（净增 {out.adaptive_gain} 条）")
     print()
 
     print("阶段耗时：")
