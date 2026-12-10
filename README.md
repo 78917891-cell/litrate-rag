@@ -762,6 +762,21 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - **7. 演示视频地址**：提交来源是 `demo/Literag演示视频_1080p.mp4`（14.6MB / 7:46 / 1080p）。
   按赛事要求，此项**交的是 B 站 / 抖音等公开平台的视频链接**（形如 `https://...`），不得提交百度网盘或夸克网盘链接，也不能只交本地文件；请先把该 MP4 上传至公开视频平台，再把链接填入此栏。
 
+### 9.3 交赛就绪自检（可复跑）
+
+```bash
+# 必须用项目虚拟环境解释器（缺依赖会报 ModuleNotFoundError）
+.venv/Scripts/python.exe backend/scripts/check_submission.py          # 终端逐项打印
+.venv/Scripts/python.exe backend/scripts/check_submission.py --write  # 同步刷新 docs/SUBMISSION_READINESS.md
+.venv/Scripts/python.exe backend/scripts/check_submission.py --json   # 机器可读
+```
+
+只做**只读核查**，不修改仓库、不代跑测试，覆盖 8 类 16 项：工作区是否干净、是否配置公开 remote、版本 tag 是否齐全、7 个交付文件是否在位非空、本地 1080p 视频与公开视频链接、`.env`/`data/`/mp4 是否误入库、仓库内是否残留长 `sk-` 密钥、Qdrant 是否真实生效、一键验收入口是否存在。
+退出码 `0` 表示无 BLOCKED（可能有 WARN），`1` 表示存在 BLOCKED。
+
+当前结论与逐项状态见 `docs/SUBMISSION_READINESS.md`（每次 `--write` 覆盖刷新，生成时间戳可核对是否过期）。
+其中 **`remote`（仓库公开性）与 `video_link`（公开视频地址）属于平台侧操作**，脚本只如实报 BLOCKED，不会伪造通过——这两项必须在提交系统里由作者补齐。
+
 ---
 
 ## 10. 工程上的刻意约束
