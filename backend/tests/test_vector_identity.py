@@ -33,6 +33,7 @@ class _FakeQdrantClient:
         self.exists = False
         self.points: dict[str, object] = {}
         self.delete_calls = 0
+        self.close_calls = 0
 
     def collection_exists(self, name):
         return self.exists
@@ -62,6 +63,9 @@ class _FakeQdrantClient:
 
     def count(self, name, exact):
         return SimpleNamespace(count=len(self.points))
+
+    def close(self):
+        self.close_calls += 1
 
 
 def _store(client: _FakeQdrantClient) -> QdrantStore:
@@ -185,6 +189,18 @@ def test_count_excludes_identity_meta_point():
 
     assert client.count("test", exact=False).count == 2  # 1 真实 + 1 元数据
     assert store.count() == 1
+
+
+def test_close_releases_qdrant_client_and_is_noop_for_memory():
+    """服务退出时显式释放文件锁，避免 qdrant-client 在模块拆毁阶段报 stderr 噪声。"""
+    client = _FakeQdrantClient()
+    store = _store(client)
+
+    store.close()
+
+    assert client.close_calls == 1
+    # 内存实现与测试替身无需实现 close
+    assert MemoryStore().close() is None
 
 
 def test_fallback_store_keeps_embedding_identity(monkeypatch):

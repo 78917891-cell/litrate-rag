@@ -61,6 +61,10 @@ class VectorStore(ABC):
     @abstractmethod
     def count(self) -> int: ...
 
+    def close(self) -> None:
+        """释放底层连接；默认无操作，内存实现与测试替身无需覆写。"""
+        return None
+
 
 class QdrantStore(VectorStore):
     name = "qdrant"
@@ -224,6 +228,12 @@ class QdrantStore(VectorStore):
         total = int(self.client.count(self.collection, exact=False).count)
         # 身份元数据点不是业务文档，不能让健康页/CLI 多报一篇
         return max(0, total - 1) if self._read_identity() else total
+
+    def close(self) -> None:
+        # local 模式持有文件锁。交给解释器析构时，qdrant-client 会在模块已拆毁
+        # 的阶段调 portalocker，向 stderr 抛 "import of typing halted" 噪声；
+        # 服务关闭时显式释放锁即可避免，实测不影响任何检索结果。
+        self.client.close()
 
     def _collection_ready(self) -> bool:
         try:

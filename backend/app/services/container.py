@@ -50,6 +50,8 @@ class Container:
         }
 
     def close(self) -> None:
+        # 先释放 Qdrant 文件锁，再关 SQLite；顺序避免退出时残留锁文件
+        self.vector.close()
         self.db.close()
 
 

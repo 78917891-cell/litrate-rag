@@ -485,6 +485,37 @@ Agentic 解析与 stub/真实调用分支；`git diff --check` 通过；一键�
 
 ---
 
+## 6.16 交赛就绪自检与两处「本地有、仓库没有」的坑（第 32 轮 · 2026-12-11）
+
+**Prompt**
+> 要能上交竞赛；并确认 Qdrant 是否能用。
+
+**产出决策**
+
+1. 新增 `backend/scripts/check_submission.py`：只读核查 8 类 16 项（工作区干净 / 公开 remote /
+   版本 tag / 7 个交付文件 / 本地 1080p 视频与公开视频链接 / `.env` 与 `data/` 误入库 /
+   残留长 `sk-` 密钥 / Qdrant 是否真实生效 / 一键验收入口），`--write` 刷新
+   `docs/SUBMISSION_READINESS.md`。`remote` 与 `video_link` 是平台侧操作，脚本只报 BLOCKED，不伪造通过。
+2. **坑：必交 PDF 被 `.gitignore` 静默吞掉**。`*.pdf` 原意是挡住第三方论文原文（版权），
+   却连带忽略了 `docs/技术文档.pdf` 与 `docs/作品介绍文档.pdf`：文件在磁盘上、大小正常，
+   但从未入库，评委克隆后根本拿不到。修法是加 `!docs/...` 例外并把文件本体提交。
+3. 同步修掉检查脚本的盲区：交付文件此前只判断「磁盘存在 + 非零字节」，未跟踪也 PASS；
+   现补 `git ls-files --error-unmatch`。`--write` 的产物自身也从 dirty 计数里排除，
+   否则每次刷新报告都会把自己标记为未提交。
+4. **Qdrant 实测**：`check_qdrant.py` 报 `local / literag_chunks / dim=1024 / points=33 / green`；
+   用项目自身 embedder 发真实查询，`build_container` 装配出的 `vector.name == "qdrant"`，
+   top-5 正常返回，确认没有静默降级到内存库。本机无 GPU / API Key / `FlagEmbedding` /
+   `sentence-transformers`，embedding 走 `hash::1024` 降级，语义质量有限但链路完整。
+5. **退出噪声**：qdrant-client 在解释器拆毁阶段析构，会向 stderr 抛
+   `Exception ignored ... import of typing halted`。给 `VectorStore` 加默认空实现 `close()`，
+   `QdrantStore.close()` 显式释放文件锁，`Container.close()` 一并调用；实测告警消失。
+
+**验证**：完整 pytest **369 passed / 1 skipped**（§6.15 当时为 368，本轮 +1 关闭连接测试）；
+一键验收 4/4 PASS；`check_submission.py` 结果 PASS 15 / WARN 0 / BLOCKED 2
+（仅剩作者侧的公开仓库与公开视频链接）；工作区干净。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

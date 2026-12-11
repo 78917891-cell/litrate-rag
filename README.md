@@ -559,6 +559,14 @@ python backend/scripts/check_qdrant.py          # server 模式同样用这个�
 > 客户端兼容 `qdrant-client 1.12+` 的新旧两代查询 API。当前工作机未安装 Docker，
 > 因此本机使用 local 模式（已验证集合 `literag_chunks`、dim=1024、33 条向量文档）。
 
+**检索链路实测**：用项目自身 embedder 发查询后，`build_container()` 装配出的
+`vector.name == "qdrant"`，top-5 正常返回，确认没有静默降级到内存库；服务退出时
+`Container.close()` 会显式释放 local 模式文件锁，避免 qdrant-client 在解释器拆毁阶段向 stderr 抛噪声。
+
+> 注意区分「向量库可用」与「向量质量」：当前验收机没有 GPU / API Key，也没装
+> `FlagEmbedding` / `sentence-transformers`，embedding 走 `hash::1024` 降级，语义相似度有限。
+> Qdrant 本身完全可用；换机器装好本地模型或填 `LLM_API_KEY` 后，无需改代码即可切到 BGE-M3。
+
 需要整栈一键复现（评委机器没有 Python/Node 时）：
 
 ```bash
@@ -630,10 +638,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，368 个用例）
+### 8.1 单元测试（pytest，369 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 368 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 369 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -728,7 +736,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 368 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 369 个（pytest；另有 1 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
