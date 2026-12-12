@@ -516,6 +516,42 @@ Agentic 解析与 stub/真实调用分支；`git diff --check` 通过；一键�
 
 ---
 
+## 6.17 借鉴 awesome-llm-apps：证据分级拒答、引用校验与两类可信度工具（第 33 轮 · 2026-12-12）
+
+**Prompt**
+> 用 https://github.com/Shubhamsaboo/awesome-llm-apps.git 优化改进。
+> 明确选四项：证据分级与拒答、引用逐字校验、数字收据校验、失败诊断门诊；验证后本地提交。
+
+**为什么只选这四项**：仓库里的 Knowledge Graph RAG、Web fallback、多智能体面板要么与
+「学术文献离线研读」场景不匹配，要么引入新外部依赖。选中的四项分别补在**回答前**
+（证据该不该留）、**回答后**（引用是否真有出处）、**材料一致性**（数字是否过期）、
+**故障闭环**（差评如何归因）四个位置，都不改答案 Prompt v1.3。
+
+**产出决策**
+
+1. **证据分级 + 拒答**（`pipelines/evidence_grading.py`，Prompt `grading-v1`）：
+   逐条把 [E*] 分成 relevant / ambiguous / irrelevant，只剔除 irrelevant，
+   存疑与未分级证据一律保留；分级后无证据则确定性拒答，**不调用生成模型**。
+   stub LLM、解析失败、调用异常全部按「保留原证据」处理。
+2. **引用逐字校验**（`pipelines/citation_check.py`）：
+   `Citation.snippet` 归一化空白后必须命中对应证据原文，否则丢弃并在 stages 与
+   响应字段 `citation_check` 中留痕；非流式与 SSE done 事件都接入。
+   当前 snippet 由证据原文截取，正常必过——这是护栏而非日常报错来源。
+3. **数字收据**（`backend/scripts/check_numbers.py` + `docs/NUMBER_RECEIPTS.json`）：
+   claim 用正则从文档取当前值，receipt 支持 `cmd`（重跑命令验退出码与输出片段）、
+   `file`（引用原文必须仍在文件中，文件变化即过期）、`calc`（受限 AST，禁任意代码）。
+   这条线直接来自上一轮踩的坑：报告写 301 项单测、实际 392 项，37 项断言脚本根本不存在。
+4. **失败诊断门诊**（`pipelines/failure_clinic.py` + `cli diagnose`）：
+   P01–P12 模式库按用户错误类型优先、关键词兜底归因，修复建议对准 Literag 现有模块；
+   输出 `data/failure_diagnosis.json`，不写入工作区交付文件以免泄露反馈原文。
+   `--llm` 精修失败/输出非法一律回退规则结论，不伪造 AI 判断。
+
+**验证**：完整 pytest **392 passed / 1 skipped**（§6.16 当时 369，本轮 +23）；
+`check_numbers.py --no-run` 全清单无 BLOCKED；`cli diagnose` 在真实库上跑通并产出 JSON；
+答案 Prompt 版本仍是 v1.3，新增 Prompt 仅 `grading-v1` 与 `clinic-v1` 的本地规则说明。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

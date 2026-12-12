@@ -56,6 +56,10 @@
 33. **扩展引用锚点联动**：除 `Fig./Table/Eq.` 外，正文中的 `Sec.4.2 / §5.1 / 第 3 章 / Appendix A / 附录 B` 也抽成锚点，提问章节/附录时同步抬升引用句与被引用段落，纯规则实现
 34. **按问题动态选图**：回答阶段不再固定取前 3 张图，而是按问题词面重合与图号命中给图证据打分排序；上限由 `MAX_VLM_FIGURES_PER_ANSWER` 控制（默认 5），无 VLM 时自动跳过
 35. **Agentic 证据充分性门禁**：LLM 审查现有证据是否足以回答；不足时改写查询二次检索并按 `chunk_id` 去重合并，无 API Key / 调用失败时沿用原证据，回答链路零中断（该判断 Prompt 独立版本 `agentic-v1`，答案 Prompt 仍为 v1.3）
+36. **逐条证据分级与拒答**（借鉴 Corrective RAG / Typed RAG）：每条 [E*] 判 relevant / ambiguous / irrelevant，只剔除无关证据；分级后无证据则确定性拒答、不调用生成模型，stub / 解析失败一律保留原证据（Prompt 独立版本 `grading-v1`）
+37. **引用逐字校验**：答案的每条 Citation 其 snippet 必须命中证据原文，否则丢弃并写入 `citation_check` 报告与检索轨迹，防止失效引用冒充出处
+38. **数字收据自检**：`docs/NUMBER_RECEIPTS.json` 登记关键数字的 cmd / file / calc 凭据，`check_numbers.py` 重跑或校验，自动发现「文档写旧数字、代码已变」的不一致
+39. **Bad Case 失败归因门诊**：点踩记录按 P01–P12 模式自动归类并给出最小结构性修复，规则结论确定可复现，可选 LLM 精修失败时回退
 
 ---
 
@@ -119,8 +123,14 @@
   │        └─ 若证据是插图 → 加载原图送 Qwen2.5-VL 做视觉解读
   │        └─ token 预算控制（EVIDENCE_TOKEN_BUDGET）：超长证据先压缩摘要后丢弃，并显式告知模型
   │
+  ├─ 6.5 Agentic 充分性门禁（agentic-v1）：证据不足时改写查询二次检索并合并
+  │
+  ├─ 6.6 逐条证据分级（grading-v1）：relevant / ambiguous / irrelevant 三档，
+  │       只剔除 irrelevant；分级后无证据 → 确定性拒答，不调用生成模型
+  │
   └─ 7. 生成：强制只用证据、必须带 [E*] 引用、区分原文结论与推断
-         └─ 证据冲突检测：跨论文指标不一致 / 立场相反时插入 ⚠️ 提示，不擅自合并
+         ├─ 证据冲突检测：跨论文指标不一致 / 立场相反时插入 ⚠️ 提示，不擅自合并
+         └─ 引用逐字校验：Citation.snippet 必须命中证据原文，失效引用丢弃并记入 stages
 ```
 
 ---
@@ -330,6 +340,9 @@ MAX_VLM_FIGURES_PER_ANSWER=5
 
 # ---- Agentic 证据门禁 ----
 AGENTIC_SUFFICIENCY_ENABLED=true
+# 逐条证据分级 + 无证据拒答
+EVIDENCE_GRADING_ENABLED=true
+REFUSAL_GATE_ENABLED=true
 EOF
 ```
 
@@ -638,10 +651,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，369 个用例）
+### 8.1 单元测试（pytest，392 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 369 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 392 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -736,7 +749,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 369 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 392 个（pytest；另有 1 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
@@ -784,6 +797,20 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 
 当前结论与逐项状态见 `docs/SUBMISSION_READINESS.md`（每次 `--write` 覆盖刷新，生成时间戳可核对是否过期）。
 其中 **`remote`（仓库公开性）与 `video_link`（公开视频地址）属于平台侧操作**，脚本只如实报 BLOCKED，不会伪造通过——这两项必须在提交系统里由作者补齐。
+
+### 9.4 质量护栏：数字收据与失败归因
+
+借鉴 `Shubhamsaboo/awesome-llm-apps` 的 Notary 与 RAG Failure Clinic，补了两个**离线可跑**工具：
+
+```bash
+.venv/Scripts/python.exe backend/scripts/check_numbers.py             # 重跑凭据命令并核对文档数字
+.venv/Scripts/python.exe backend/scripts/check_numbers.py --no-run    # 只核文件，不重跑命令
+cd backend && ../.venv/Scripts/python.exe -m app.cli diagnose          # Bad Case → P01–P12 归因
+cd backend && ../.venv/Scripts/python.exe -m app.cli diagnose --llm    # 模型可用时精修归因
+```
+
+- **数字收据**：`docs/NUMBER_RECEIPTS.json` 登记关键数字的正则声明与凭据。凭据支持 `cmd`（重跑 pytest / Qdrant / 就绪检查，核对退出码与输出片段）、`file`（引用文字必须仍在原文件中，文件一改就过期）、`calc`（受限 AST 重算，禁止任意代码）。曾真实抓出「报告写 301 项单测、实际 392 项」这类陈旧数字。退出码 `0`=全部有据，`1`=存在 BLOCKED，`2`=清单不可读。
+- **失败归因**：把点踩反馈按用户错误类型 + 关键词归入 P01–P12 模式，给出针对 Literag 模块的最小结构性修复，输出 `data/failure_diagnosis.json`（被 `.gitignore` 排除，不上传用户反馈原文）。规则结论确定可复现；`--llm` 只在模型可用时精修，输出非法或调用失败一律回退规则结论，不伪造 AI 判断。
 
 ---
 
