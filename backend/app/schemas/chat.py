@@ -121,6 +121,8 @@ class ChatResponse(BaseModel):
     refusal_reason: str = ""
     grading: dict = Field(default_factory=dict)  # 逐条证据分级结果
     citation_check: dict = Field(default_factory=dict)  # 引用逐字校验结果
+    faithfulness: dict = Field(default_factory=dict)  # 生成后忠实度自检（Self-RAG）
+    reflexion: dict = Field(default_factory=dict)  # 答案层反思结果
     elapsed_ms: int = 0
 
 

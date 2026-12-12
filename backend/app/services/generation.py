@@ -17,12 +17,24 @@ from app.pipelines.agentic import (
 )
 from app.pipelines.citation_check import validate_citations
 from app.pipelines.chunking import estimate_tokens
+from app.pipelines.context_compression import compress_blocks
 from app.pipelines.conflict import detect_conflicts, format_conflict_hint
 from app.pipelines.evidence_grading import (
     GRADING_PROMPT_VERSION,
     build_grading_messages,
     filter_irrelevant,
     parse_grading,
+)
+from app.pipelines.faithfulness import (
+    build_faithfulness_messages,
+    parse_faithfulness,
+    to_report as faithfulness_report,
+)
+from app.pipelines.reflexion import (
+    ReflexionVerdict,
+    build_reflexion_messages,
+    parse_reflexion,
+    to_report as reflexion_report,
 )
 from app.pipelines.prompts import (
     PROMPT_VERSION,
@@ -120,6 +132,26 @@ class GenerationService:
         self.retrieval = RetrievalService(container)
         self._element_cache: dict[str, dict[str, Element]] = {}
 
+    def _compress_context(
+        self, blocks: list[str], query: str, stages: list[StageInfo]
+    ) -> list[str]:
+        """句子级压缩：先筛相关句，再交给 _fit_budget 做 token 截断。"""
+        settings = self.c.settings
+        enabled = getattr(settings, "CONTEXT_COMPRESSION_ENABLED", True)
+        max_sents = getattr(settings, "CONTEXT_COMPRESSION_MAX_SENTENCES", 6)
+        new_blocks, report = compress_blocks(
+            blocks, query, max_sentences=max_sents, enabled=enabled
+        )
+        stages.append(StageInfo(
+            name="context_compression", elapsed_ms=0,
+            detail=(
+                f"{report['version']}: 审 {report['checked']} 条 / 压缩 {report['compressed']} 条"
+                f"（保留 {report['kept_sentences']} 句）；仅缩 prompt 文本，证据原文不变"
+                if enabled else "已关闭 → 跳过句子级压缩"
+            ),
+        ))
+        return new_blocks
+
     # ------------------------------------------------------------------ 准备
     async def _prepare(self, req: ChatRequest) -> Prepared:
         stages: list[StageInfo] = []
@@ -153,10 +185,11 @@ class GenerationService:
         outcome = await self.retrieval.retrieve(rewritten, req.paper_ids, top_k=top_k)
         stages.extend(outcome.stages)
 
-        # 3) 证据组装（父块上下文扩展 + 自适应 token 预算控制）
+        # 3) 证据组装（父块上下文扩展 + 句子级压缩 + 自适应 token 预算控制）
         t = time.perf_counter()
         evidences = self._build_evidences(outcome.hits)
         blocks = [self._evidence_block(i, e) for i, e in enumerate(evidences, start=1)]
+        blocks = self._compress_context(blocks, rewritten, stages)
         blocks, omitted, compressed = _fit_budget(blocks, budget)
         stages.append(
             StageInfo(
@@ -551,32 +584,205 @@ class GenerationService:
             parts.append(f"原文：{ev.text[:1200]}")
         return "\n".join(parts)
 
+    # ------------------------------------------------------------------ 生成后自检
+    async def _check_faithfulness(
+        self, req: ChatRequest, text: str, prepared: Prepared, stages: list[StageInfo]
+    ) -> dict:
+        """生成后忠实度自检：答案是否被证据支撑 + 是否回答了问题。
+
+        只写 trace/stages，不改写答案；stub/关闭/失败一律返回 unknown 报告。
+        """
+        enabled = getattr(self.c.settings, "FAITHFULNESS_CHECK_ENABLED", True)
+        if (
+            not enabled
+            or self.c.llm.is_stub
+            or prepared.refused
+            or not text.strip()
+            or not prepared.blocks
+        ):
+            stages.append(StageInfo(
+                name="faithfulness_check", elapsed_ms=0,
+                detail="stub/已关闭/拒答/无证据 → 跳过忠实度自检",
+            ))
+            return faithfulness_report(parse_faithfulness(""))
+
+        t = time.perf_counter()
+        try:
+            msgs = build_faithfulness_messages(req.question, text, prepared.blocks)
+            result = await self.c.llm.chat(msgs, temperature=0.0, max_tokens=240, json_mode=True)
+            verdict = parse_faithfulness(result.text)
+            self.c.devlog.record(
+                "faithfulness",
+                provider=result.provider,
+                model=result.model,
+                messages=[m.to_log() for m in msgs],
+                output=result.text,
+                elapsed_ms=result.elapsed_ms,
+                tags=["online", "faithfulness", self._faithfulness_version],
+            )
+            report = faithfulness_report(verdict)
+        except Exception as exc:  # noqa: BLE001 - 自检失败不能影响已生成的答案
+            logger.warning("faithfulness_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            report = faithfulness_report(parse_faithfulness(""))
+            report["error"] = type(exc).__name__
+        stages.append(StageInfo(
+            name="faithfulness_check",
+            elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=(
+                f"grounded={report['grounded']} / relevant={report['relevant']} / "
+                f"结论={report['ok']}"
+                + (f"（{report['reason']}）" if report["reason"] else "")
+            ),
+        ))
+        return report
+
+    _faithfulness_version = "faithfulness-v1"
+
+    async def _reflexion_rebuild(
+        self, req: ChatRequest, prepared: Prepared, missing: tuple[str, ...], top_k: int
+    ) -> Prepared | None:
+        """带缺失要点再检索一轮，重建证据与消息；失败返回 None，沿用原 prepared。"""
+        retry_query = f"{prepared.rewritten} {' '.join(missing)}".strip()[:1000]
+        try:
+            outcome = await self.retrieval.retrieve(retry_query, req.paper_ids, top_k=top_k)
+            evidences = self._build_evidences(outcome.hits)
+            blocks = [self._evidence_block(i, e) for i, e in enumerate(evidences, start=1)]
+            blocks = self._compress_context(blocks, prepared.rewritten, prepared.stages)
+            blocks, _, _ = _fit_budget(
+                blocks,
+                adaptive_evidence_budget(
+                    classify_intent(req.question), self.c.settings.EVIDENCE_TOKEN_BUDGET
+                ),
+            )
+            if not evidences:
+                return None
+            prepared.evidences = evidences
+            prepared.blocks = blocks
+            prepared.messages = build_answer_messages(
+                prepared.rewritten, blocks, get_preset(req.preset).answer_addendum
+                if get_preset(req.preset) else ""
+            )
+            prepared.trace = self._build_trace(
+                req, prepared.rewritten, outcome,
+                classify_intent(req.question), top_k, evidences,
+                adaptive_evidence_budget(
+                    classify_intent(req.question), self.c.settings.EVIDENCE_TOKEN_BUDGET
+                ),
+                blocks,
+            )
+            prepared.stages.extend(outcome.stages)
+            return prepared
+        except Exception as exc:  # noqa: BLE001 - 反思重试失败回退首轮
+            logger.warning("reflexion_rebuild_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            return None
+
+    async def _generate_final(
+        self, req: ChatRequest, prepared: Prepared, top_k: int, *, degraded: bool = False
+    ) -> tuple[str, dict, dict, Prepared]:
+        """生成答案 → 答案层反思（限 1 轮）→ 忠实度自检。
+
+        返回 (最终文本, faithfulness 报告, reflexion 报告, 最终 prepared)。
+        stub/degraded 只拼装证据，不做需模型的自检（写跳过 stage）。
+        """
+        if prepared.refused:
+            return _refusal_answer(prepared.refusal_reason), {}, {}, prepared
+        if degraded:
+            prepared.stages.append(StageInfo(
+                name="reflexion", elapsed_ms=0, detail="stub 降级 → 跳过答案层反思",
+            ))
+            prepared.stages.append(StageInfo(
+                name="faithfulness_check", elapsed_ms=0, detail="stub 降级 → 跳过忠实度自检",
+            ))
+            return _compose_degraded_answer(prepared), {}, {}, prepared
+
+        result = await self.c.llm.chat(prepared.messages, temperature=0.2, max_tokens=2400)
+        text = result.text
+        self.c.devlog.record(
+            "generate",
+            provider=result.provider,
+            model=result.model,
+            messages=[m.to_log() for m in prepared.messages],
+            output=text,
+            elapsed_ms=result.elapsed_ms,
+            paper_id=req.paper_ids[0] if req.paper_ids else "",
+            tags=["online", "qa", PROMPT_VERSION],
+        )
+
+        reflex_report: dict = {}
+        enabled = getattr(self.c.settings, "REFLEXION_ENABLED", True)
+        if enabled and not self.c.llm.is_stub and prepared.blocks:
+            t = time.perf_counter()
+            try:
+                msgs = build_reflexion_messages(req.question, text, prepared.blocks)
+                r = await self.c.llm.chat(msgs, temperature=0.0, max_tokens=240, json_mode=True)
+                verdict = parse_reflexion(r.text)
+                self.c.devlog.record(
+                    "reflexion",
+                    provider=r.provider,
+                    model=r.model,
+                    messages=[m.to_log() for m in msgs],
+                    output=r.text,
+                    elapsed_ms=r.elapsed_ms,
+                    tags=["online", "reflexion", "reflexion-v1"],
+                )
+                retried = False
+                if verdict.should_retry:
+                    rebuilt = await self._reflexion_rebuild(req, prepared, verdict.missing, top_k)
+                    if rebuilt is not None:
+                        retry_result = await self.c.llm.chat(
+                            rebuilt.messages, temperature=0.2, max_tokens=2400
+                        )
+                        text = retry_result.text
+                        self.c.devlog.record(
+                            "generate",
+                            provider=retry_result.provider,
+                            model=retry_result.model,
+                            messages=[m.to_log() for m in rebuilt.messages],
+                            output=text,
+                            elapsed_ms=retry_result.elapsed_ms,
+                            paper_id=req.paper_ids[0] if req.paper_ids else "",
+                            tags=["online", "qa", "reflexion-retry", PROMPT_VERSION],
+                        )
+                        prepared = rebuilt
+                        retried = True
+                reflex_report = reflexion_report(verdict, retried=retried)
+                prepared.stages.append(StageInfo(
+                    name="reflexion",
+                    elapsed_ms=int((time.perf_counter() - t) * 1000),
+                    detail=(
+                        f"充分={verdict.sufficient}"
+                        + (f"；缺失 {len(verdict.missing)} 项：{'、'.join(verdict.missing)}" if verdict.missing else "")
+                        + ("；已带反馈二次检索重生成" if retried else "；未触发重试")
+                    ),
+                ))
+            except Exception as exc:  # noqa: BLE001 - 反思失败沿用首轮答案
+                logger.warning("reflexion_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                reflex_report = {"prompt_version": "reflexion-v1", "error": type(exc).__name__}
+                prepared.stages.append(StageInfo(
+                    name="reflexion", elapsed_ms=0,
+                    detail=f"反思失败，沿用首轮答案：{type(exc).__name__}",
+                ))
+        else:
+            prepared.stages.append(StageInfo(
+                name="reflexion", elapsed_ms=0, detail="stub/已关闭/无证据 → 跳过答案层反思",
+            ))
+
+        faith_report = await self._check_faithfulness(req, text, prepared, prepared.stages)
+        return text, faith_report, reflex_report, prepared
+
     # ------------------------------------------------------------------ 回答
     async def answer(self, req: ChatRequest) -> ChatResponse:
         started = time.perf_counter()
         prepared = await self._prepare(req)
         t = time.perf_counter()
         degraded = self.c.llm.is_stub
+        intent = classify_intent(req.question)
+        top_k = adaptive_top_k(intent, self.c.settings.RERANK_TOP_K)
 
-        if prepared.refused:
-            # 确定性拒答：没有任何可用证据时不调用生成模型，杜绝无出处回答
-            text = _refusal_answer(prepared.refusal_reason)
-        elif not degraded:
-            result = await self.c.llm.chat(prepared.messages, temperature=0.2, max_tokens=2400)
-            text = result.text
-            self.c.devlog.record(
-                "generate",
-                provider=result.provider,
-                model=result.model,
-                messages=[m.to_log() for m in prepared.messages],
-                output=text,
-                elapsed_ms=result.elapsed_ms,
-                paper_id=req.paper_ids[0] if req.paper_ids else "",
-                tags=["online", "qa", PROMPT_VERSION],
-            )
-        else:
-            text = _compose_degraded_answer(prepared)
-
+        # 生成 →（非 stub）答案层反思 1 轮 → 忠实度自检；拒答/stub 在内部安全跳过
+        text, faith_report, reflex_report, prepared = await self._generate_final(
+            req, prepared, top_k, degraded=degraded
+        )
         prepared.stages.append(
             StageInfo(
                 name="generate",
@@ -608,6 +814,8 @@ class GenerationService:
             refusal_reason=prepared.refusal_reason,
             grading=prepared.grading,
             citation_check=citation_check.model_dump(),
+            faithfulness=faith_report,
+            reflexion=reflex_report,
             elapsed_ms=int((time.perf_counter() - started) * 1000),
         )
 
@@ -671,11 +879,35 @@ class GenerationService:
                 detail=f"逐字校验 {citation_check.checked} 条，保留 {citation_check.kept} 条，丢弃 {len(citation_check.dropped)} 条",
             )
         )
+
+        # 流式已在逐字输出，无法对"重生成版"再流一次：这里只做判定并写进 done 帧，
+        # 不触发二次检索重生成（那会让用户看到两段答案）。需要带反馈重试请用非流式 /chat。
+        reflex_report: dict = {}
+        if not degraded and not prepared.refused and not self.c.llm.is_stub and prepared.blocks:
+            if getattr(self.c.settings, "REFLEXION_ENABLED", True):
+                try:
+                    msgs = build_reflexion_messages(req.question, collected, prepared.blocks)
+                    r = await self.c.llm.chat(msgs, temperature=0.0, max_tokens=240, json_mode=True)
+                    verdict = parse_reflexion(r.text)
+                    reflex_report = reflexion_report(verdict, retried=False)
+                    prepared.stages.append(StageInfo(
+                        name="reflexion", elapsed_ms=r.elapsed_ms,
+                        detail=(
+                            f"流式仅判定不重生成：充分={verdict.sufficient}"
+                            + (f"；缺失 {'、'.join(verdict.missing)}" if verdict.missing else "")
+                        ),
+                    ))
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("reflexion_stream_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                    reflex_report = {"prompt_version": "reflexion-v1", "error": type(exc).__name__}
+        faith_report = await self._check_faithfulness(req, collected, prepared, prepared.stages)
         yield {
             "type": "done",
             "citations": [c.model_dump() for c in citations],
             "stages": [s.model_dump() for s in prepared.stages],
             "citation_check": citation_check.model_dump(),
+            "faithfulness": faith_report,
+            "reflexion": reflex_report,
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
         }
 

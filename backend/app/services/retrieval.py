@@ -6,14 +6,18 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from app.core.logging import get_logger
 from app.domain.entities import Chunk, Element, ElementType, Hit
 from app.pipelines.feedback_signals import collect_feedback_terms
+from app.pipelines.hyde import HYDE_PROMPT_VERSION, build_hyde_messages, parse_hyde
 from app.pipelines.lexicon import expand_query
 from app.pipelines.maxsim import MAXSIM_VERSION, blend_scores, maxsim_score
 from app.pipelines.query_plan import classify_intent, multi_query_views
 from app.repositories.bm25_repo import tokenize
 from app.services.container import Container
 from app.schemas.chat import Evidence, StageInfo
+
+logger = get_logger(__name__)
 
 RERANK_CANDIDATES = 40
 # Dartboard Retrieval 思路的轻量版：相关性权重 0.72，冗余惩罚 0.28。
@@ -107,6 +111,9 @@ class RetrievalOutcome:
     # 置信门控：精排分低于「最高分 × 门控比」的噪声候选被丢弃的数量
     noise_filtered: int = 0
     gate_threshold: float = 0.0
+    # HyDE：假设文档是否启用、模型生成的假设片段（写进轨迹可解释）
+    hyde_enabled: bool = False
+    hyde_document: str = ""
     # 低置信自适应补召回：是否触发、触发原因、有效证据净增
     adaptive_recall: bool = False
     adaptive_reason: str = ""
@@ -233,6 +240,76 @@ class RetrievalService:
         )
         return gated2, gate_threshold2, noise2, stage
 
+    async def _hyde_dense_recall(
+        self, question: str, paper_ids: list[str] | None, stages: list[StageInfo]
+    ) -> tuple[list[tuple[str, float]], str]:
+        """HyDE：让 LLM 写一段假设的英文论文片段，用它而非原问题做向量召回。
+
+        中文提问与英文论文库存在语义错位；假设片段在术语/措辞上更贴近论文正文，
+        能补一路「问题词面之外」的稠密召回。作为额外一路并入 dense（RRF 按名次融合）。
+
+        保守原则：stub/关闭/生成失败/空输出一律跳过，返回空列表，绝不影响原有召回。
+        """
+        settings = self.c.settings
+        if not getattr(settings, "HYDE_ENABLED", True) or self.c.llm.is_stub:
+            stages.append(StageInfo(
+                name="hyde_recall", elapsed_ms=0,
+                detail="stub/已关闭 → 跳过假设文档召回",
+            ))
+            return [], ""
+
+        t = time.perf_counter()
+        try:
+            msgs = build_hyde_messages(question)
+            result = await self.c.llm.chat(msgs, temperature=0.2, max_tokens=200)
+            hypo = parse_hyde(result.text)
+            self.c.devlog.record(
+                "hyde",
+                provider=result.provider,
+                model=result.model,
+                messages=[m.to_log() for m in msgs],
+                output=hypo,
+                elapsed_ms=result.elapsed_ms,
+                tags=["online", "hyde", HYDE_PROMPT_VERSION],
+            )
+        except Exception as exc:  # noqa: BLE001 - 增强信号不能打断检索
+            logger.warning("hyde_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            stages.append(StageInfo(
+                name="hyde_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail=f"假设文档生成失败，回退原检索：{type(exc).__name__}",
+            ))
+            return [], ""
+
+        if not hypo:
+            stages.append(StageInfo(
+                name="hyde_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail="假设文档为空，跳过",
+            ))
+            return [], ""
+
+        try:
+            vec = await self.c.embedder.embed_one(hypo)
+            hits = await asyncio.to_thread(
+                self.c.vector.search, vec, settings.TOP_K_DENSE,
+                list(paper_ids) if paper_ids else None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("hyde_embed_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            stages.append(StageInfo(
+                name="hyde_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail=f"假设文档嵌入失败，回退原检索：{type(exc).__name__}",
+            ))
+            return [], ""
+
+        stages.append(StageInfo(
+            name="hyde_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=(
+                f"{HYDE_PROMPT_VERSION}: 假设片段 {len(hypo)} 字"
+                f"（{hypo[:60]}…）→ {len(hits)} hits"
+            ),
+        ))
+        return hits, hypo
+
     async def retrieve(
         self, query: str, paper_ids: list[str] | None = None, top_k: int | None = None
     ) -> RetrievalOutcome:
@@ -310,6 +387,14 @@ class RetrievalService:
                 name="multi_query", elapsed_ms=0,
                 detail=f"{len(views)} 视角扩展并入 dense：{'、'.join(views)}",
             ))
+
+        # 1.6) HyDE 假设文档召回（独立可关）：作为额外一路并入 dense。
+        # 与多查询扩展互补——后者靠词面概念词，HyDE 靠模型生成的"像论文"的片段。
+        hyde_hits, hyde_document = await self._hyde_dense_recall(
+            query, list(paper_ids) if paper_ids else None, stages
+        )
+        if hyde_hits:
+            dense = _rrf_multi([dense, hyde_hits], k=settings.RRF_K)[:settings.TOP_K_DENSE]
 
         # 2) BM25 稀疏召回
         t = time.perf_counter()
@@ -425,6 +510,8 @@ class RetrievalService:
             adaptive_reason=adaptive_reason,
             adaptive_gain=adaptive_gain,
             feedback_terms=feedback_terms,
+            hyde_enabled=bool(hyde_document),
+            hyde_document=hyde_document,
         )
 
     def _doc_of(self, hit: Hit, *, parent_map: dict[str, Chunk] | None = None) -> str:

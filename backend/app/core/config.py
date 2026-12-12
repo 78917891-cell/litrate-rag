@@ -92,6 +92,15 @@ class Settings(BaseSettings):
     # 纯规则、无模型；权重 0 关闭。融合只改最终排序，不改 rerank_score 与门控口径。
     MAXSIM_RERANK_ENABLED: bool = True
     MAXSIM_BLEND_WEIGHT: float = 0.15
+    # 句子级上下文压缩（Contextual Compression 轻量版）：送生成前按 query 词面命中
+    # 与图/表锚点保留相关句，先于 token 预算截断；纯规则、stub 可用。
+    # 只改 prompt 文本，不动证据原文，引用逐字校验口径不变。
+    CONTEXT_COMPRESSION_ENABLED: bool = True
+    CONTEXT_COMPRESSION_MAX_SENTENCES: int = 6
+    # HyDE 假设文档检索（借鉴 HyDE RAG）：LLM 先写一段"假设的英文论文片段"，
+    # 用它而非原问题做向量召回，桥接中文提问与英文论文库的语义错位。
+    # 独立 Prompt hyde-v1；stub/失败自动跳过，回退到原稠密召回。
+    HYDE_ENABLED: bool = True
 
     # ---------- 反馈闭环 ----------
     # 差评里的检索词复用：最少 2 条相似差评支持、只看最近 30 天、最多追加 3 个词。
@@ -108,6 +117,12 @@ class Settings(BaseSettings):
     EVIDENCE_GRADING_ENABLED: bool = True
     # 拒答文案的开关：无证据或分级后无可用证据时生效（确定性判断，不依赖模型）
     REFUSAL_GATE_ENABLED: bool = True
+    # 生成后忠实度校验（Self-RAG 思路）：独立 Prompt faithfulness-v1 判断答案是否
+    # 被证据支撑、是否回答了问题。只写 trace/响应字段，不改写答案；stub/失败跳过。
+    FAITHFULNESS_CHECK_ENABLED: bool = True
+    # 答案层轻量反思（Reflexion / Self-RAG 思路）：答案不充分时带缺失要点再检索并重生一次。
+    # 严格限 1 轮；stub/失败自动跳过；independent Prompt reflexion-v1。
+    REFLEXION_ENABLED: bool = True
     # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
     CACHE_ENABLED: bool = True
 
@@ -131,7 +146,7 @@ class Settings(BaseSettings):
     @field_validator(
         "ADAPTIVE_RECALL_MIN_EVIDENCE", "ADAPTIVE_RECALL_DEPTH_FACTOR",
         "FEEDBACK_SIGNAL_WINDOW_DAYS", "FEEDBACK_SIGNAL_MIN_SUPPORT",
-        "FEEDBACK_SIGNAL_MAX_TERMS",
+        "FEEDBACK_SIGNAL_MAX_TERMS", "CONTEXT_COMPRESSION_MAX_SENTENCES",
     )
     @classmethod
     def _check_adaptive_positive(cls, v: int) -> int:
