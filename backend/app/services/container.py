@@ -17,6 +17,7 @@ from app.repositories.bm25_repo import BM25Index
 from app.repositories.db import Database
 from app.repositories.feedback_repo import FeedbackRepository
 from app.repositories.paper_repo import PaperRepository
+from app.pipelines.index_manifest import build_index_manifest
 from app.repositories.vector_repo import VectorStore, build_vector_store
 from app.services.devlog import DevLogService
 
@@ -68,7 +69,9 @@ def build_container(settings: Settings) -> Container:
         db=db,
         papers=PaperRepository(db),
         feedback=FeedbackRepository(db),
-        vector=build_vector_store(settings, embedder.identity()),
+        vector=build_vector_store(
+            settings, embedder.identity(), build_index_manifest(settings, embedder.identity())
+        ),
         bm25=BM25Index(),
         embedder=embedder,
         reranker=build_reranker(settings),

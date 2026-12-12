@@ -191,6 +191,24 @@ def test_count_excludes_identity_meta_point():
     assert store.count() == 1
 
 
+def test_manifest_is_persisted_alongside_embedding_identity():
+    client = _FakeQdrantClient()
+    store = _store(client)
+    store.bind_identity("hash::1024")
+    manifest = {"version": 1, "identity": "hash::1024", "values": {"RERANK_TOP_K": 6}}
+    store.ensure_collection(1024, store.identity, manifest)
+
+    assert store.read_manifest() == manifest
+    assert client.points[META_POINT_ID][META_KEY] == "hash::1024"
+    assert client.points[META_POINT_ID]["_meta"] is True
+
+    # 单独覆写配置快照不应把 embedding 身份弄丢
+    manifest2 = {**manifest, "values": {"RERANK_TOP_K": 10}}
+    store.write_manifest(manifest2)
+    assert store.read_manifest() == manifest2
+    assert store._read_identity() == "hash::1024"
+
+
 def test_close_releases_qdrant_client_and_is_noop_for_memory():
     """服务退出时显式释放文件锁，避免 qdrant-client 在模块拆毁阶段报 stderr 噪声。"""
     client = _FakeQdrantClient()

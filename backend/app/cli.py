@@ -41,6 +41,14 @@ def cmd_info(_args) -> int:
         print(f"  {k:14s} {v}")
     print(f"  {'bm25_docs':14s} {c.bm25.count()}")
     print(f"  {'vector_docs':14s} {c.vector.count()}")
+    from app.pipelines.index_manifest import build_index_manifest, compare_manifest
+
+    current = build_index_manifest(c.settings, c.embedder.identity())
+    compared = compare_manifest(c.vector.read_manifest(), current)
+    summary = compared["status"]
+    if compared["changed"]:
+        summary += f"（漂移：{', '.join(compared['changed'])}）"
+    print(f"  {'index_config':14s} {summary}")
     print(f"  {'papers':14s} {len(c.papers.list_all())}")
     c.close()
     return 0

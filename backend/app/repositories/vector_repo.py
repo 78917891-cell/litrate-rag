@@ -22,6 +22,8 @@ UUID_NAMESPACE = uuid.UUID("6f5b1e2a-0c1d-5e6f-8a9b-0c1d2e3f4a5b")
 # （uuid5 的输出取决于命名空间与输入，命中这个硬编码值的概率可忽略，且 search 会过滤它）。
 META_POINT_ID = "00000000-0000-0000-0000-000000000001"
 META_KEY = "_embedding_identity"
+# 同一个元数据点里附带检索配置快照（RAGatouille from_index 思路），版本化对比用
+MANIFEST_KEY = "_retrieval_config"
 
 
 def _point_id(chunk_id: str) -> str:
@@ -37,7 +39,17 @@ class VectorStore(ABC):
         self.identity = identity
 
     @abstractmethod
-    def ensure_collection(self, dim: int, identity: str | None = None) -> None: ...
+    def ensure_collection(
+        self, dim: int, identity: str | None = None, manifest: dict | None = None
+    ) -> None: ...
+
+    def read_manifest(self) -> dict | None:
+        """读取随索引持久化的检索配置快照；默认无快照。"""
+        return None
+
+    def write_manifest(self, manifest: dict) -> None:
+        """写入配置快照；默认无操作（内存库子类会覆写）。"""
+        return None
 
     @abstractmethod
     def upsert(
@@ -81,7 +93,9 @@ class QdrantStore(VectorStore):
         self.collection = collection
         self._dim: int | None = None
 
-    def ensure_collection(self, dim: int, identity: str | None = None) -> None:
+    def ensure_collection(
+        self, dim: int, identity: str | None = None, manifest: dict | None = None
+    ) -> None:
         """确保集合就绪，并在给出 identity 时校验向量空间身份。
 
         借鉴 DeepTutor：embedding 的 model/dim/endpoint 必须绑定索引。
@@ -114,28 +128,57 @@ class QdrantStore(VectorStore):
                 vectors_config=qm.VectorParams(size=dim, distance=qm.Distance.COSINE),
             )
         self._dim = dim
-        if identity:
-            self._write_identity(identity, dim)
+        if identity or manifest is not None:
+            self._write_identity(identity or "", dim, manifest)
 
-    def _read_identity(self) -> str | None:
-        """读取索引身份元数据点；不存在返回 None（旧索引）。"""
+    def _meta_payload(self) -> dict:
         try:
             pts = self.client.retrieve(self.collection, ids=[META_POINT_ID], with_payload=True)
             if not pts:
-                return None
-            value = (pts[0].payload or {}).get(META_KEY)
-            return str(value) if value else None
+                return {}
+            return dict(pts[0].payload or {})
         except Exception:  # noqa: BLE001 - 元数据缺失按旧索引处理
-            return None
+            return {}
 
-    def _write_identity(self, identity: str, dim: int) -> None:
+    def _read_identity(self) -> str | None:
+        """读取索引身份元数据点；不存在返回 None（旧索引）。"""
+        value = self._meta_payload().get(META_KEY)
+        return str(value) if value else None
+
+    def read_manifest(self) -> dict | None:
+        value = self._meta_payload().get(MANIFEST_KEY)
+        return value if isinstance(value, dict) else None
+
+    def write_manifest(self, manifest: dict) -> None:
+        payload = self._meta_payload()
+        payload[MANIFEST_KEY] = manifest
+        payload["_meta"] = True
+        dim = self._dim
+        if not dim:
+            info = self.client.get_collection(self.collection)
+            dim = int(getattr(info.config.params.vectors, "size", 0)) or 1024
+        self.client.upsert(
+            self.collection,
+            points=[self._qm.PointStruct(
+                id=META_POINT_ID, vector=[0.0] * dim, payload=payload,
+            )],
+            wait=True,
+        )
+
+    def _write_identity(self, identity: str, dim: int, manifest: dict | None = None) -> None:
         qm = self._qm
+        payload = self._meta_payload()
+        if identity:
+            payload[META_KEY] = identity
+        if manifest is not None:
+            payload[MANIFEST_KEY] = manifest
+        payload["_meta"] = True
         self.client.upsert(
             self.collection,
             points=[qm.PointStruct(
                 id=META_POINT_ID,
                 vector=[0.0] * dim,
-                payload={META_KEY: identity, "_meta": True},
+                payload=payload,
             )],
             wait=True,
         )
@@ -252,8 +295,17 @@ class MemoryStore(VectorStore):
         self._payloads: dict[str, dict[str, Any]] = {}
         self._dim: int | None = None
         self._data_identity: str | None = None  # 已写入向量所用的身份
+        self._manifest: dict | None = None
 
-    def ensure_collection(self, dim: int, identity: str | None = None) -> None:
+    def read_manifest(self) -> dict | None:
+        return self._manifest
+
+    def write_manifest(self, manifest: dict) -> None:
+        self._manifest = manifest
+
+    def ensure_collection(
+        self, dim: int, identity: str | None = None, manifest: dict | None = None
+    ) -> None:
         # 身份变化或维度变化时清空内存库（进程内不会跨模型复用，但保持一致语义）。
         # 必须拿 _data_identity（上次写入时的身份）比对，而不是 self.identity——
         # 后者会被 bind_identity 提前改写，用它比对等于自己比自己，检测不到变化。
@@ -269,6 +321,8 @@ class MemoryStore(VectorStore):
         # 记录本次写入所用的身份（upsert 紧跟其后写入，这里先记下）
         if identity and not self._data_identity:
             self._data_identity = identity
+        if manifest is not None:
+            self._manifest = manifest
         self._dim = dim
 
     def upsert(self, items: Sequence[tuple[str, list[float], dict[str, Any]]], *, dim: int) -> None:
@@ -314,16 +368,21 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / (math.sqrt(na) * math.sqrt(nb))
 
 
-def build_vector_store(settings, identity: str | None = None) -> VectorStore:
+def build_vector_store(
+    settings, identity: str | None = None, manifest: dict | None = None
+) -> VectorStore:
     """按配置构建向量仓储，失败自动降级。
 
     identity 为 embedding 空间身份（来自 embedder.identity()），绑定后集合会在
     模型身份变化时重建，避免异模型向量混用导致检索静默失效。
+    manifest 是检索配置快照，随索引落盘；配置漂移只告警，绝不因此删数据。
     """
     mode = settings.QDRANT_MODE
     if mode == "memory":
         store = MemoryStore()
         store.bind_identity(identity or "")
+        if manifest is not None:
+            store.write_manifest(manifest)
         return store
     try:
         if mode == "server" and settings.QDRANT_URL:
@@ -331,7 +390,7 @@ def build_vector_store(settings, identity: str | None = None) -> VectorStore:
         else:
             store = QdrantStore(path=str(settings.qdrant_path))
         store.bind_identity(identity or "")
-        store.ensure_collection(settings.EMBED_DIM, store.identity)
+        store.ensure_collection(settings.EMBED_DIM, store.identity, manifest)
         return store
     except Exception as exc:  # noqa: BLE001
         logger.warning(
@@ -340,6 +399,8 @@ def build_vector_store(settings, identity: str | None = None) -> VectorStore:
         )
         fallback = MemoryStore()
         fallback.bind_identity(identity or "")
+        if manifest is not None:
+            fallback.write_manifest(manifest)
         return fallback
 
 

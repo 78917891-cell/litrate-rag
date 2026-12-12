@@ -22,6 +22,7 @@ if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 from app.core.config import load_env_file, reload_settings  # noqa: E402
+from app.pipelines.index_manifest import build_index_manifest, compare_manifest  # noqa: E402
 from app.repositories.vector_repo import QdrantStore  # noqa: E402
 
 
@@ -46,6 +47,9 @@ def check() -> tuple[int, dict]:
 
         store.ensure_collection(settings.EMBED_DIM)
         info = store.client.get_collection(store.collection)
+        config_check = compare_manifest(
+            store.read_manifest(), build_index_manifest(settings, store._read_identity())
+        )
         return 0, {
             "ok": True,
             "mode": mode,
@@ -54,6 +58,8 @@ def check() -> tuple[int, dict]:
             "dim": settings.EMBED_DIM,
             "points": store.count(),
             "status": str(getattr(info, "status", "")),
+            "index_config": config_check["status"],
+            "config_drift": config_check["changed"],
         }
     except Exception as exc:  # noqa: BLE001 - 检查脚本要给出真实失败原因
         return 1, {"ok": False, "mode": mode, "reason": f"{type(exc).__name__}: {exc}"}
@@ -74,6 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  集合    : {result['collection']}（dim={result['dim']}）")
         print(f"  文档数  : {result['points']}")
         print(f"  状态    : {result['status']}")
+        print(f"  索引配置: {result['index_config']}"
+              + (f"（漂移字段：{', '.join(result['config_drift'])}）" if result['config_drift'] else ""))
     else:
         print("Qdrant FAIL")
         print(f"  模式    : {result['mode']}")
