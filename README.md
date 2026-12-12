@@ -71,6 +71,10 @@
 48. **QUICK / THINKING 分级检索**（借鉴 OpenViking）：simple 问题 QUICK 档跳过 CrossEncoder 直接用 RRF 融合序，complex/cross_paper 才 THINKING 档按 2× 深度召回再精排；档位可配置并写进轨迹
 49. **L0 摘要前置路由**（借鉴 OpenViking 先读摘要再读正文）：cross_paper 且候选 ≥N 篇时，先用论文 abstract 词面得分筛出该深挖的几篇，只对入选论文做下游召回；用双语扩展后的英文术语打分，显式指定论文时尊重用户选择，失败回退全量
 50. **数据新鲜度追踪**（借鉴 OpenViking freshness）：`cli freshness` 对比论文内容哈希/记录分块数与当前索引状态，标 fresh/stale/pending/missing_hash，与 `index_config`（配置漂移）互补；只告警不删数据，报告落 `data/freshness.json`（不入库）
+51. **Claim 逐句证据核查**（借鉴 awesome-ai-apps 的事实核验思路）：把答案按中英文句末标点切句，逐句对齐证据块算词面覆盖，判 supported / partial / unsupported / unverifiable；句内 `[E3]` 锚点与实际最佳匹配块不符即记 `citation_mismatch` 并降档，含数字的句子额外要求该数字在证据中出现。与 `faithfulness-v1`（判整体）分工——这个回答「具体哪句没出处」（`claim-lex-v1`，纯规则零模型）
+52. **结构化答案与确定性拒答**（借鉴 Typed RAG）：按问题意图判定 metric / dataset / method / conclusion / general 五型，只抽取该型声明的字段（如 metric → dataset + metric + value），答案优先、证据块兜底，抽不到就进 `missing` 并置 `refused`，**绝不猜数值**；与检索层「没证据所以拒答」严格区分——这是「有证据但字段抽不出来」
+53. **Bad Case 故障模式扩到 P01–P16**：新增「有证据却敷衍作答 / 数值漂移与单位错配 / 引用错配 / 证据预算裁空导致拒答」四类，`TROUBLESHOOTING` 里按实际 Bad Case 补关键词，前 12 类语义与 `ERROR_TYPE_TO_PATTERN` 映射一律不动（`clinic-v1` 口径不变）
+54. **护栏离线评分集**：`backend/tests/guardrail_cases.json` 用声明式用例（id / guard / note / input / expect）覆盖检索拒答、结构化答案、逐句核查三类护栏，`eval_guardrails.py` 一条命令跑完并给通过率，`--json` 可直接接 CI；用例缺失或非法退出码 2，与「用例失败」区分开
 
 ---
 
@@ -417,7 +421,7 @@ npx next dev -p 3000      # 等价 npm run dev；package.json 已固定 -p 3000
 **步骤 3 · 用已有样本验证（约 2 分钟）**
 
 > ⚠ **样本 PDF 不随仓库分发**：`*.pdf` 受版权限制被 `.gitignore` 全局忽略，clone 后 `data/samples/` 是空的。
-> 仓库自带 `data/index.jsonl`（约 194 KB），直接导入即可免建索引，见 `docs/RUNBOOK.md` §2.4。
+> 仓库自带 `seeds/index.jsonl`（约 194 KB），直接导入即可免建索引，见 `docs/RUNBOOK.md` §2.4。
 > 若要自己重建索引，需自备 PDF，再执行下面步骤。
 在步骤 1 的后端终端按 Ctrl+C 停掉 uvicorn，然后**回到仓库根目录**执行
 （若仍在 `backend/`，先 `cd ..`）：
@@ -582,7 +586,7 @@ npm run dev                     # http://localhost:3000
 > **克隆仓库后先选一条路**：仓库按 `server` 模式配置，但不装任何服务也能跑通——
 > ① 已有 Qdrant 服务 → 保持 `QDRANT_MODE=server` + `QDRANT_URL`；
 > ② 没有任何服务 → 把 `QDRANT_MODE` 改回 `local`，直接在 `data/qdrant/` 上跑；
-> ③ 不想建索引 → 用下面 `index_jsonl.py import` 灌入随仓库分发的 `data/index.jsonl`（约 194 KB）。
+> ③ 不想建索引 → 用下面 `index_jsonl.py import` 灌入随仓库分发的 `seeds/index.jsonl`（约 194 KB）。
 
 本机跑 `server` 模式，用 **Qdrant 官方 Windows 原生二进制**（`qdrant-x86_64-pc-windows-msvc.zip` v1.20.3），不依赖 Docker：
 
@@ -604,9 +608,11 @@ python backend/scripts/check_qdrant.py --json   # 额外报告 config_drift
 改用点级 JSONL（同一份数据约 194 KB），文本可 diff、不绑定 Qdrant 版本：
 
 ```bash
-python backend/scripts/index_jsonl.py export --src server --out data/index.jsonl
-python backend/scripts/index_jsonl.py import --in data/index.jsonl --out local --drop
+python backend/scripts/index_jsonl.py export --src server --out data/index.jsonl   # 先导到草稿目录
+python backend/scripts/index_jsonl.py import --in seeds/index.jsonl --out local --drop
 ```
+
+> `data/` 是生成物目录（被 gitignore），`seeds/` 才是随仓库分发的那一份。刷新种子时先导出到 `data/`，确认点数无误再覆盖 `seeds/index.jsonl` 并提交——两者分开，`export` 的默认输出就不会悄悄改掉要分发的东西。
 
 从 local 迁到 server 也可直连搬运现有向量，**不重新 embedding**、保持向量空间一致：
 
@@ -698,10 +704,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，457 个用例）
+### 8.1 单元测试（pytest，486 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 457 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 486 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -796,7 +802,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 457 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 486 个（pytest；另有 1 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。

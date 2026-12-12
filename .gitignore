@@ -3,16 +3,14 @@
 .env.local
 *.local
 
-# 运行时数据
-# 注意：这里必须写 data/* 而不是 data/。data/ 会让 Git 完全不进入该目录，
-# 后面任何 ! 放行规则都会失效。
+# 运行时数据（Qdrant 本地库、开发日志、评测产出等生成物，一律不入库）
 data/*
 backend/data/*
 .qdrant/
 
-# 索引快照例外：点级 JSONL 约 194 KB，进仓库用于「克隆即用」。
-# Qdrant 的 snapshot 是本目录下 400 MB 的整库打包，不做例外。
-!data/index.jsonl
+# 随仓库分发的种子索引放在 seeds/，不在 data/ 下：
+# data/ 是生成物目录且被整体忽略，把"要分发的东西"放进被忽略的目录容易和 export 产物互相覆盖。
+# 种子是约 194 KB 的点级 JSONL；Qdrant 的 snapshot 是本目录下 400 MB 的整库打包，不进仓库。
 
 # Python
 __pycache__/

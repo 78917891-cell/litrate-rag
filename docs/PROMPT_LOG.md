@@ -672,6 +672,58 @@ Athina 云端评测（付费且需外网，与"可离线复现"的赛事约束�
 
 ---
 
+## 6.21 借鉴 awesome-ai-apps：逐句核查、结构化答案、故障模式扩展与护栏评分集（第 37 轮 · 2026-12-12）
+
+**来源**：`Arindam200/awesome-ai-apps`（AI 应用样板集合，含大量 RAG / Agent 小应用）。
+它是"一堆可跑的示例"，不是库——没有可直接 `pip install` 的能力。逐项对照后只取四个
+**机制形状**，全部用 Literag 的纯规则 + 版本化常量风格重写，零新依赖、零新服务、
+零模型调用（stub 环境下同样跑通）。用户四项全选，收尾方式为提交并推送。
+
+**落地**：
+1. **Claim 逐句证据核查**（`pipelines/claim_check.py`，`claim-lex-v1`）：
+   把答案按中英文句末标点切句，丢弃过短（<8 字符）与纯套话句（`_FILLER_RE`），
+   每句对证据块算词面覆盖，取最高分定档（`SUPPORT_THRESHOLD=0.42` /
+   `PARTIAL_THRESHOLD=0.18`）。两个额外约束：句内含 `[E3]` 锚点时该块优先参与比较，
+   锚点与最佳匹配块不符记 `citation_mismatch` 并把 supported 降为 partial；
+   含数字的句子要求该数字确实出现在证据里（`_number_key` 去千分位、全角百分号归一），
+   否则同样降档。状态四档 `supported / partial / unsupported / unverifiable`，
+   `ok` 语义为"存在 unsupported → False；全部 unverifiable → None；否则 supported==total"。
+   **与 §6.19 的 `faithfulness-v1` 分工**：那个判整体 grounded/relevant，这个指出**具体哪句没出处**。
+2. **结构化答案与确定性拒答**（`pipelines/typed_answer.py`，`typed-answer-v1`，`extractor="regex"`）：
+   先按 `_INTENT_PATTERNS` 判 metric / dataset / method / conclusion / general 五型，
+   再只抽取该型声明的字段（`QTYPE_FIELDS`：metric → dataset + metric + value，其余同理）。
+   抽取顺序是**答案文本优先、证据块按序兜底**，抽不到进 `missing`，**绝不猜数值**。
+   拒答规则：metric 型缺 `value` → `refused=True`；dataset/method/conclusion 型全空 → `refused=True`；
+   general 型永不拒答。**与检索层拒答严格区分**——那是"没证据"，这是"有证据但字段抽不出来"。
+3. **Bad Case 故障模式 P01–P16**（`pipelines/failure_clinic.py`）：
+   新增 P13 有证据却敷衍作答 / P14 数值漂移与单位错配 / P15 引用错配 /
+   P16 证据预算裁空导致拒答。四条新关键词**追加在 `_KEYWORD_RULES` 末尾**且刻意避开前十类的词面，
+   避免旧案例被抢走归类。前 12 类语义、顺序与 `ERROR_TYPE_TO_PATTERN` 映射一律不动，
+   `CLINIC_VERSION` 仍为 `"clinic-v1"`（增量不改口径，存量测试断言不失效）。
+4. **护栏离线评分集**（`tests/guardrail_cases.json` + `scripts/eval_guardrails.py`）：
+   19 条声明式用例（`id / guard / note / input / expect`），覆盖 retrieval（9）、
+   typed（5）、claims（5）三类护栏；点路径取值用 `_dig`（如 `fields.value`）。
+   退出码三态：全过 0、有用例失败 1、用例文件缺失或非法 2——把"跑不通"与"没过"分开。
+   `--json` 输出可直接接 CI。
+
+**一个真坑（写用例时暴露）**：`claims` 用例最初把"无证据"也期望成 `ok: false`，
+实际语义是"无从核查 → 不判幻觉"，应为 `ok: null`。这说明**期望值必须自己按语义推一遍**，
+不能照抄被测实现——否则护栏测的是实现而不是契约。
+
+**顺带修掉一个仓库卫生问题（`check_submission.py` 报出来的）**：种子索引原先放
+`data/index.jsonl`，靠 `.gitignore` 里 `data/*` + `!data/index.jsonl` 精确放行。
+提交就绪检查把「`data/` 下有文件被跟踪」一律判 BLOCKED——规则本身是对的（`data/` 是
+运行时生成物目录），错的是位置：`index_jsonl.py export` 的默认输出也是
+`data/index.jsonl`，一次 `export` 就会把要分发的种子悄悄改掉。改为
+**`seeds/index.jsonl`（随仓库分发）+ `data/`（生成物，整体忽略）**，`export` 默认仍写
+`data/`，刷新种子时再手动覆盖过去。同轮同步 README / RUNBOOK 共 10 处路径。
+
+**验证**：完整 pytest **486 passed / 1 skipped**（§6.20 当时 457，本轮 +29）；
+`eval_guardrails.py` 实测 **19/19（100.0%）**；一键验收 4/4 PASS；
+`check_numbers.py` 与 Qdrant 复检通过。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

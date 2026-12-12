@@ -73,10 +73,10 @@ QDRANT_URL=
 
 ### 2.4 导入随仓库分发的索引
 
-仓库自带 `data/index.jsonl`（约 194 KB，33 个分块 + 1 个元数据点），直接灌入即可，**不需要 PDF、不需要重新计算 embedding**：
+仓库自带 `seeds/index.jsonl`（约 194 KB，33 个分块 + 1 个元数据点），直接灌入即可，**不需要 PDF、不需要重新计算 embedding**：
 
 ```bash
-python backend/scripts/index_jsonl.py import --in data/index.jsonl --out local --drop
+python backend/scripts/index_jsonl.py import --in seeds/index.jsonl --out local --drop
 ```
 
 期望输出：`CREATE collection literag_chunks size=1024 distance=Cosine` 与 `OK import points=34`。
@@ -118,7 +118,7 @@ QDRANT_URL=http://localhost:6333
 然后把索引灌到服务里：
 
 ```bash
-python backend/scripts/index_jsonl.py import --in data/index.jsonl --out server --drop
+python backend/scripts/index_jsonl.py import --in seeds/index.jsonl --out server --drop
 ```
 
 其余步骤同 §2.5 起。
@@ -143,7 +143,7 @@ http://localhost:6333/dashboard
 **路径 D（从原文重建索引，需自备 PDF）**：
 
 > ⚠ **重要**：受版权限制，`*.pdf` 在 `.gitignore` 中被全局忽略，**`data/samples/` 里的样本论文不会随仓库分发**。
-> README 中"样本 PDF 已提供"只对原作者的工作区成立。评委 clone 后是没有 PDF 的——这也是我们把 `data/index.jsonl` 一并入库的原因。
+> README 中"样本 PDF 已提供"只对原作者的工作区成立。评委 clone 后是没有 PDF 的——这也是我们把 `seeds/index.jsonl` 一并入库的原因。
 
 自备 PDF 后：
 
@@ -203,7 +203,7 @@ python backend/scripts/check_qdrant.py --json
 
 **⑤ 从仓库根目录启动 uvicorn 必须加 `--app-dir backend`。** 否则 `app.main` 找不到。
 
-**⑥ Qdrant 的 `data/qdrant/` 不随仓库走，只有 `data/index.jsonl` 走。** 前者被 `.gitignore` 的 `data/*` 挡住（且是平台相关的二进制段格式），后者是 194 KB 的文本，`.gitignore` 里做了精确放行。所以**不要期待 clone 后 `data/qdrant/` 里有东西**，那需要你自己跑一次 import 或 ingest。
+**⑥ Qdrant 的 `data/qdrant/` 不随仓库走，只有 `seeds/index.jsonl` 走。** 前者被 `.gitignore` 的 `data/*` 整体挡住（且是平台相关的二进制段格式）；后者是 194 KB 的文本，放在 `seeds/`（不是被忽略的 `data/`）所以随仓库分发。所以**不要期待 clone 后 `data/qdrant/` 里有东西**，那需要你自己跑一次 import 或 ingest。
 
 ---
 
@@ -213,7 +213,7 @@ python backend/scripts/check_qdrant.py --json
 python -m pip install -r backend/requirements.txt
 cp .env.example .env && cp backend/.env.example backend/.env
 # 编辑 backend/.env：QDRANT_MODE=local、QDRANT_URL=
-python backend/scripts/index_jsonl.py import --in data/index.jsonl --out local --drop
+python backend/scripts/index_jsonl.py import --in seeds/index.jsonl --out local --drop
 cd backend && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 # 另一个终端：cd frontend && npm install && npm run dev
 ```

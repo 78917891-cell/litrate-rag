@@ -11,7 +11,11 @@ following line is one point.
 Examples:
     python backend/scripts/index_jsonl.py export --src local --out data/index.jsonl
     python backend/scripts/index_jsonl.py export --src server --out data/index.jsonl
-    python backend/scripts/index_jsonl.py import --out local --in data/index.jsonl --drop
+    python backend/scripts/index_jsonl.py import --out local --in seeds/index.jsonl --drop
+
+`data/` 是运行时生成物目录（被 gitignore），导出到那里是默认行为——它只是草稿。
+随仓库分发的种子固定在 `seeds/index.jsonl`：确认草稿可用后再覆盖过去并提交，
+这样"生成物"与"要分发的输入"不会互相覆盖。
 """
 
 from __future__ import annotations

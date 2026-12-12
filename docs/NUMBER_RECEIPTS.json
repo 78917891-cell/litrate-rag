@@ -6,26 +6,26 @@
       "id": "pytest_readme",
       "file": "README.md",
       "pattern": "单元测试 (\\d+) 个",
-      "expected": ["457"],
+      "expected": ["486"],
       "receipt": {
         "kind": "cmd",
         "command": "python -m pytest backend/tests -q",
         "cwd": ".",
         "expected_exit": 0,
-        "quote": "457 passed"
+        "quote": "486 passed"
       }
     },
     {
       "id": "pytest_application",
       "file": "docs/申报文档.md",
       "pattern": "(\\d+) 个单元测试",
-      "expected": ["457"],
+      "expected": ["486"],
       "receipt": {
         "kind": "cmd",
         "command": "python -m pytest backend/tests -q",
         "cwd": ".",
         "expected_exit": 0,
-        "quote": "457 passed"
+        "quote": "486 passed"
       }
     },
     {
