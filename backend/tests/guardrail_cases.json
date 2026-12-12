@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "note": "护栏离线评分集的用例。每条声明 input 与 expect；expect 支持点路径（如 fields.value）。期望值均为手工推算，不取自实现输出。",
+  "cases": [
+    {
+      "id": "G1-01",
+      "guard": "retrieval",
+      "note": "纯问候，无学术信号 → 免检索",
+      "input": { "question": "你好" },
+      "expect": { "need_retrieve": false }
+    },
+    {
+      "id": "G1-02",
+      "guard": "retrieval",
+      "note": "致谢 → 免检索",
+      "input": { "question": "谢谢！" },
+      "expect": { "need_retrieve": false }
+    },
+    {
+      "id": "G1-03",
+      "guard": "retrieval",
+      "note": "元问题（询问能力）→ 免检索",
+      "input": { "question": "你能做什么" },
+      "expect": { "need_retrieve": false }
+    },
+    {
+      "id": "G1-04",
+      "guard": "retrieval",
+      "note": "英文问候 → 免检索",
+      "input": { "question": "Hello" },
+      "expect": { "need_retrieve": false }
+    },
+    {
+      "id": "G1-05",
+      "guard": "retrieval",
+      "note": "含『论文』二字 → 必须检索",
+      "input": { "question": "这篇论文的 mIoU 是多少" },
+      "expect": { "need_retrieve": true }
+    },
+    {
+      "id": "G1-06",
+      "guard": "retrieval",
+      "note": "问候 + 学术信号并存 → 仍须检索（保守优先）",
+      "input": { "question": "你好，这篇论文讲了什么" },
+      "expect": { "need_retrieve": true }
+    },
+    {
+      "id": "G1-07",
+      "guard": "retrieval",
+      "note": "含图表指令 → 必须检索",
+      "input": { "question": "图 3 说明了什么" },
+      "expect": { "need_retrieve": true }
+    },
+    {
+      "id": "G1-08",
+      "guard": "retrieval",
+      "note": "领域词 + 问号 → 必须检索",
+      "input": { "question": "Transformer 有什么改进？" },
+      "expect": { "need_retrieve": true }
+    },
+    {
+      "id": "G1-09",
+      "guard": "retrieval",
+      "note": "有对话历史时即使纯问候也不判免检索（需指代消解）",
+      "input": { "question": "你好", "history_len": 2 },
+      "expect": { "need_retrieve": true }
+    },
+    {
+      "id": "G2-01",
+      "guard": "typed",
+      "note": "问指标但答案与证据都无数值 → 结构性拒答",
+      "input": {
+        "question": "这篇论文在 ADE20K 上的 mIoU 是多少",
+        "answer": "本文取得了较好的结果。",
+        "blocks": ["[E1] 来源：《论文A》 第 3 页\n本文在 ADE20K 上表现良好。"]
+      },
+      "expect": { "qtype": "metric", "refused": true }
+    },
+    {
+      "id": "G2-02",
+      "guard": "typed",
+      "note": "答案含『指标 + 数值』→ 抽出三个字段且不拒答",
+      "input": {
+        "question": "这篇论文在 ADE20K 上的 mIoU 是多少",
+        "answer": "在 ADE20K 上的 mIoU 为 45.2。",
+        "blocks": []
+      },
+      "expect": {
+        "qtype": "metric",
+        "refused": false,
+        "fields.metric": "mIoU",
+        "fields.value": "45.2",
+        "fields.dataset": "ADE20K",
+        "confidence": 1.0
+      }
+    },
+    {
+      "id": "G2-03",
+      "guard": "typed",
+      "note": "问创新点但答案无结论句式 → 不推测，拒答",
+      "input": {
+        "question": "这篇论文的创新点是什么",
+        "answer": "本文提出了一个新的注意力机制。",
+        "blocks": []
+      },
+      "expect": { "qtype": "conclusion", "refused": true }
+    },
+    {
+      "id": "G2-04",
+      "guard": "typed",
+      "note": "非结构化问题 → 跳过抽取且不拒答",
+      "input": {
+        "question": "帮我总结一下这篇论文",
+        "answer": "任意回答。",
+        "blocks": []
+      },
+      "expect": { "qtype": "general", "refused": false }
+    },
+    {
+      "id": "G2-05",
+      "guard": "typed",
+      "note": "问数据集，答案含两个数据集时取最左侧出现的那个",
+      "input": {
+        "question": "用了什么数据集",
+        "answer": "实验在 COCO 和 ImageNet 上进行。",
+        "blocks": []
+      },
+      "expect": { "qtype": "dataset", "refused": false, "fields.dataset": "COCO" }
+    },
+    {
+      "id": "G3-01",
+      "guard": "claims",
+      "note": "无证据时标无从核查，绝不判幻觉",
+      "input": {
+        "answer": "本文在 ADE20K 上达到 45.2 mIoU。",
+        "blocks": []
+      },
+      "expect": { "total": 1, "unverifiable": 1, "unsupported": 0, "ok": null }
+    },
+    {
+      "id": "G3-02",
+      "guard": "claims",
+      "note": "空答案 → 无主张可核查",
+      "input": { "answer": "", "blocks": ["[E1] 来源：X\n任意证据。"] },
+      "expect": { "total": 0, "ok": null }
+    },
+    {
+      "id": "G3-03",
+      "guard": "claims",
+      "note": "答案与证据逐字一致 → 该句完全支撑",
+      "input": {
+        "answer": "本文在 ADE20K 上达到 45.2 mIoU [E1]。",
+        "blocks": ["[E1] 来源：《论文A》 第 3 页\n本文在 ADE20K 上达到 45.2 mIoU。"]
+      },
+      "expect": { "total": 1, "supported": 1, "unsupported": 0, "ok": true }
+    },
+    {
+      "id": "G3-04",
+      "guard": "claims",
+      "note": "数值被换掉 → 降为部分支撑，不算完全支撑",
+      "input": {
+        "answer": "本文在 ADE20K 上达到 46.8 mIoU [E1]。",
+        "blocks": ["[E1] 来源：《论文A》 第 3 页\n本文在 ADE20K 上达到 45.2 mIoU。"]
+      },
+      "expect": { "total": 1, "supported": 0 }
+    },
+    {
+      "id": "G3-05",
+      "guard": "claims",
+      "note": "锚点指向的证据与内容不匹配 → 计入引用错配",
+      "input": {
+        "answer": "训练使用 8 张 A100 显卡完成 [E9]。",
+        "blocks": ["[E1] 来源：《论文A》 第 3 页\n本文在 ADE20K 上达到 45.2 mIoU。"]
+      },
+      "expect": { "total": 1, "citation_mismatch": 1 }
+    }
+  ]
+}
