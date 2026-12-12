@@ -1,6 +1,6 @@
 # 竞赛提交就绪检查
 
-> 生成时间：2026-12-11T18:28:06+08:00
+> 生成时间：2026-12-12T13:37:53+08:00
 > 结论：**不可提交**；PASS 15 / WARN 0 / BLOCKED 2
 
 | 状态 | 检查项 | 说明 | 处理建议 |
@@ -8,11 +8,11 @@
 | PASS | 工作区干净 | git status 为空（已排除检查产物 docs/SUBMISSION_READINESS.md） | — |
 | BLOCKED | 公开仓库 / 评审权限 | 本地仓库没有 remote | 推送到 Gitee/GitHub Public，或给评委开放仓库权限；然后把链接填入提交系统 |
 | PASS | 版本 tag | 已有 v1.0.0 / v1.1.0 / v1.2.0；最近 tag=v1.2.0 | — |
-| PASS | 交付文件 README.md | 53,774 bytes，已入库 | — |
+| PASS | 交付文件 README.md | 56,625 bytes，已入库 | — |
 | PASS | 交付文件 docs/技术文档.pdf | 2,151,001 bytes，已入库 | — |
 | PASS | 交付文件 docs/作品介绍文档.pdf | 3,150,506 bytes，已入库 | — |
 | PASS | 交付文件 docs/PROMPT_HISTORY_SNAPSHOT.md | 75,228 bytes，已入库 | — |
-| PASS | 交付文件 docs/PROMPT_LOG.md | 36,957 bytes，已入库 | — |
+| PASS | 交付文件 docs/PROMPT_LOG.md | 39,617 bytes，已入库 | — |
 | PASS | 交付文件 docs/EVAL_REPORT.md | 7,171 bytes，已入库 | — |
 | PASS | 交付文件 docs/借鉴与完善报告.docx | 13,932 bytes，已入库 | — |
 | PASS | 交付文件 答辩PPT/答辩PPT.pptx | 53,133 bytes，已入库 | — |
