@@ -416,7 +416,9 @@ npx next dev -p 3000      # 等价 npm run dev；package.json 已固定 -p 3000
 
 **步骤 3 · 用已有样本验证（约 2 分钟）**
 
-样本 PDF 已在本工作区 `data/samples/` 提供（见 5.5.7 的 git 忽略说明），无需生成。
+> ⚠ **样本 PDF 不随仓库分发**：`*.pdf` 受版权限制被 `.gitignore` 全局忽略，clone 后 `data/samples/` 是空的。
+> 仓库自带 `data/index.jsonl`（约 194 KB），直接导入即可免建索引，见 `docs/RUNBOOK.md` §2.4。
+> 若要自己重建索引，需自备 PDF，再执行下面步骤。
 在步骤 1 的后端终端按 Ctrl+C 停掉 uvicorn，然后**回到仓库根目录**执行
 （若仍在 `backend/`，先 `cd ..`）：
 
