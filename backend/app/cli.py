@@ -6,12 +6,15 @@
     python -m app.cli reindex            # 重建所有 ready 论文的索引
     python -m app.cli reindex -p <paper_id>
     python -m app.cli ask "这篇论文的核心方法是什么"
+    python -m app.cli diagnose                 # 差评归因 -> data/failure_diagnosis.json
+    python -m app.cli diagnose --llm --limit 20
     python -m app.cli export-log ../docs/PROMPT_LOG_generated.md
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import uuid
 from pathlib import Path
 
@@ -123,6 +126,47 @@ def cmd_ask(args) -> int:
     return 0
 
 
+def cmd_diagnose(args) -> int:
+    """把近期差评归入 P01–P12 模式，输出可归档的 JSON 报告。"""
+    from app.pipelines.failure_clinic import (
+        build_refine_messages, diagnose, diagnose_many, parse_refinement,
+    )
+
+    c = _container()
+    records = c.feedback.list_recent(limit=args.limit, rating="down")
+    report = diagnose_many(records)
+
+    if args.llm and not c.llm.is_stub and records:
+        for item, record in zip(report["items"], records):
+            base = diagnose(record)
+            try:
+                result = asyncio.run(
+                    c.llm.chat(
+                        build_refine_messages(record, base),
+                        temperature=0.0, max_tokens=200, json_mode=True,
+                    )
+                )
+                refined = parse_refinement(result.text, base)
+            except Exception as exc:  # noqa: BLE001 - 精修失败回退规则结论
+                item["refined_by"] = f"fallback:{type(exc).__name__}"
+                continue
+            item.update(refined.to_dict())
+            item["refined_by"] = result.model
+        by_pattern: dict[str, int] = {}
+        for item in report["items"]:
+            by_pattern[item["primary"]] = by_pattern.get(item["primary"], 0) + 1
+        report["by_pattern"] = by_pattern
+
+    out = Path(args.out) if args.out else Path(__file__).resolve().parents[2] / "data" / "failure_diagnosis.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"已诊断 {report['total']} 条差评 -> {out}")
+    for pattern, count in sorted(report["by_pattern"].items()):
+        print(f"  {pattern}: {count}")
+    c.close()
+    return 0
+
+
 def cmd_export_log(args) -> int:
     c = _container()
     out = Path(args.output)
@@ -152,6 +196,12 @@ def main() -> int:
     p_ask.add_argument("question")
     p_ask.add_argument("-p", "--paper", action="append", default=[])
     p_ask.set_defaults(func=cmd_ask)
+
+    p_diag = sub.add_parser("diagnose", help="Bad Case 归因（P01–P12 失败模式）")
+    p_diag.add_argument("--limit", type=int, default=100)
+    p_diag.add_argument("--out", default="")
+    p_diag.add_argument("--llm", action="store_true", help="模型可用时精修归因；失败自动回退规则结论")
+    p_diag.set_defaults(func=cmd_diagnose)
 
     p_log = sub.add_parser("export-log", help="导出 Prompt 演进日志")
     p_log.add_argument("output")

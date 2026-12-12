@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "note": "关键数字收据：claim 用正则从文件里取当前值，receipt 指向可核查的来源。cmd 收据会重跑命令（--no-run 可跳过），file 收据检查引用文字是否仍在原文件中。改动数字却不同步收据时，check_numbers.py 会报 BLOCKED。",
+  "claims": [
+    {
+      "id": "pytest_readme",
+      "file": "README.md",
+      "pattern": "单元测试 (\\d+) 个",
+      "expected": ["392"],
+      "receipt": {
+        "kind": "cmd",
+        "command": "python -m pytest backend/tests -q",
+        "cwd": ".",
+        "expected_exit": 0,
+        "quote": "392 passed"
+      }
+    },
+    {
+      "id": "pytest_application",
+      "file": "docs/申报文档.md",
+      "pattern": "(\\d+) 个单元测试",
+      "expected": ["392"],
+      "receipt": {
+        "kind": "cmd",
+        "command": "python -m pytest backend/tests -q",
+        "cwd": ".",
+        "expected_exit": 0,
+        "quote": "392 passed"
+      }
+    },
+    {
+      "id": "qdrant_points",
+      "file": "README.md",
+      "pattern": "(\\d+) 条向量文档",
+      "expected": ["33"],
+      "receipt": {
+        "kind": "cmd",
+        "command": "python backend/scripts/check_qdrant.py --json",
+        "cwd": ".",
+        "expected_exit": 0,
+        "quote": "\"points\": 33"
+      }
+    },
+    {
+      "id": "submission_readiness",
+      "file": "docs/SUBMISSION_READINESS.md",
+      "pattern": "PASS (\\d+) / WARN (\\d+) / BLOCKED (\\d+)",
+      "expected": ["15", "0", "2"],
+      "receipt": {
+        "kind": "cmd",
+        "command": "python backend/scripts/check_submission.py",
+        "cwd": ".",
+        "expected_exit": 1,
+        "quote": "PASS 15 / WARN 0 / BLOCKED 2"
+      }
+    },
+    {
+      "id": "recall_baseline",
+      "file": "docs/EVAL_REPORT.md",
+      "pattern": "\\| Recall@6 \\| ([\\d.]+) \\| ([\\d.]+) \\|",
+      "expected": ["0.775", "1.000"],
+      "receipt": {
+        "kind": "file",
+        "file": "docs/EVAL_REPORT.md",
+        "quote": "| Recall@6 | 0.775 | 1.000 | +29.0% |"
+      }
+    },
+    {
+      "id": "recall_gain",
+      "file": "docs/EVAL_REPORT.md",
+      "pattern": "\\| Recall@6 \\| [\\d.]+ \\| [\\d.]+ \\| \\+([\\d.]+)%",
+      "expected": ["29.0"],
+      "receipt": {
+        "kind": "calc",
+        "expression": "(1.000-0.775)/0.775*100",
+        "expected": "29.032258064516136"
+      }
+    }
+  ]
+}
