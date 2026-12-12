@@ -15,8 +15,15 @@ from app.pipelines.agentic import (
     build_sufficiency_messages,
     parse_sufficiency,
 )
+from app.pipelines.citation_check import validate_citations
 from app.pipelines.chunking import estimate_tokens
 from app.pipelines.conflict import detect_conflicts, format_conflict_hint
+from app.pipelines.evidence_grading import (
+    GRADING_PROMPT_VERSION,
+    build_grading_messages,
+    filter_irrelevant,
+    parse_grading,
+)
 from app.pipelines.prompts import (
     PROMPT_VERSION,
     build_answer_messages,
@@ -102,6 +109,9 @@ class Prepared:
     messages: list = field(default_factory=list)
     trace: RetrievalTrace | None = None
     conflicts: list[dict] = field(default_factory=list)
+    refused: bool = False
+    refusal_reason: str = ""
+    grading: dict = field(default_factory=dict)
 
 
 class GenerationService:
@@ -168,6 +178,18 @@ class GenerationService:
             stages=stages,
         )
 
+        # 3.3) 逐条证据分级：剔除 irrelevant；全部剔除则拒答，不调用生成模型
+        evidences, blocks, grading = await self._grade_evidences(
+            req.question, evidences, blocks, stages
+        )
+        refused = bool(getattr(self.c.settings, "REFUSAL_GATE_ENABLED", True)) and not evidences
+        refusal_reason = ""
+        if refused:
+            refusal_reason = "召回与筛选后没有可用证据，无法给出有出处的回答"
+            stages.append(
+                StageInfo(name="refusal_gate", elapsed_ms=0, detail=refusal_reason)
+            )
+
         # 3.5) 证据冲突检测（多篇论文结论/指标不一致时显式提示，不静默融合）
         conflicts = detect_conflicts(evidences)
         if conflicts:
@@ -211,6 +233,9 @@ class GenerationService:
             messages=messages,
             trace=trace,
             conflicts=[c.model_dump() for c in conflicts],
+            refused=refused,
+            refusal_reason=refusal_reason,
+            grading=grading,
         )
 
     def _build_trace(
@@ -380,6 +405,72 @@ class GenerationService:
         stages.extend(retry.stages)
         return rewrite, outcome2, evidences2, blocks2
 
+    async def _grade_evidences(
+        self,
+        question: str,
+        evidences: list[Evidence],
+        blocks: list[str],
+        stages: list[StageInfo],
+    ) -> tuple[list[Evidence], list[str], dict]:
+        """逐条筛证据。模型/解析失败时保留原样，增强信号绝不打断回答。"""
+        enabled = getattr(self.c.settings, "EVIDENCE_GRADING_ENABLED", True)
+        refs: list[str] = []
+        for block in blocks:
+            m = REF_RE.search(block)
+            if m:
+                refs.append(f"E{m.group(1)}")
+        if self.c.llm.is_stub or not enabled or not refs:
+            stages.append(StageInfo(
+                name="evidence_grading", elapsed_ms=0,
+                detail=f"stub/已关闭/无证据 → 跳过（保留 {len(evidences)} 条）",
+            ))
+            return evidences, blocks, {"prompt_version": GRADING_PROMPT_VERSION, "skipped": True}
+
+        t = time.perf_counter()
+        try:
+            msgs = build_grading_messages(question, blocks)
+            result = await self.c.llm.chat(
+                msgs, temperature=0.0, max_tokens=600, json_mode=True
+            )
+            grades = parse_grading(result.text, refs)
+            self.c.devlog.record(
+                "evidence_grading",
+                provider=result.provider,
+                model=result.model,
+                messages=[m.to_log() for m in msgs],
+                output=result.text,
+                elapsed_ms=result.elapsed_ms,
+                tags=["online", "grading", GRADING_PROMPT_VERSION],
+            )
+        except Exception as exc:  # noqa: BLE001 - 审查失败不能影响回答
+            logger.warning("evidence_grading_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            stages.append(StageInfo(
+                name="evidence_grading", elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail=f"分级调用失败，沿用原证据：{type(exc).__name__}",
+            ))
+            return evidences, blocks, {"prompt_version": GRADING_PROMPT_VERSION, "skipped": True}
+
+        kept_refs, report = filter_irrelevant(refs, grades)
+        kept_brackets = {f"[{r}]" for r in kept_refs}
+        graded_brackets = {f"[{r}]" for r in refs}
+        new_blocks: list[str] = []
+        for block in blocks:
+            m = REF_RE.search(block)
+            if m and f"[E{m.group(1)}]" in kept_brackets:
+                new_blocks.append(block)
+        new_evidences = [
+            e for e in evidences
+            if e.citation_ref not in graded_brackets or e.citation_ref in kept_brackets
+        ]
+        stages.append(StageInfo(
+            name="evidence_grading", elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=(
+                f"{GRADING_PROMPT_VERSION}: 审 {len(refs)} 条 / 保留 {len(kept_refs)} 条 / "
+                f"剔除 {report['dropped']} 条 / 存疑 {len(report['ambiguous'])} 条（存疑保留）"
+            ),
+        ))
+        return new_evidences, new_blocks, report
+
     # ------------------------------------------------------------------ 证据
     def _build_evidences(self, hits) -> list[Evidence]:
         # 一次性取回父块，用于向上扩展上下文
@@ -465,7 +556,10 @@ class GenerationService:
         t = time.perf_counter()
         degraded = self.c.llm.is_stub
 
-        if not degraded:
+        if prepared.refused:
+            # 确定性拒答：没有任何可用证据时不调用生成模型，杜绝无出处回答
+            text = _refusal_answer(prepared.refusal_reason)
+        elif not degraded:
             result = await self.c.llm.chat(prepared.messages, temperature=0.2, max_tokens=2400)
             text = result.text
             self.c.devlog.record(
@@ -482,10 +576,20 @@ class GenerationService:
             text = _compose_degraded_answer(prepared)
 
         prepared.stages.append(
-            StageInfo(name="generate", elapsed_ms=int((time.perf_counter() - t) * 1000),
-                      detail="stub" if degraded else self.c.llm.model)
+            StageInfo(
+                name="generate",
+                elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail="refused（未调用生成模型）" if prepared.refused else ("stub" if degraded else self.c.llm.model),
+            )
         )
-        citations = self._citations(prepared.evidences, text)
+        citations = [] if prepared.refused else self._citations(prepared.evidences, text)
+        citations, citation_check = validate_citations(citations, prepared.evidences)
+        prepared.stages.append(
+            StageInfo(
+                name="citation_check", elapsed_ms=0,
+                detail=f"逐字校验 {citation_check.checked} 条，保留 {citation_check.kept} 条，丢弃 {len(citation_check.dropped)} 条",
+            )
+        )
         return ChatResponse(
             session_id=req.session_id,
             question=req.question,
@@ -498,6 +602,10 @@ class GenerationService:
             conflicts=prepared.conflicts,
             degraded=degraded,
             degraded_reason="未配置 LLM_API_KEY，回答由检索证据直接拼装，非大模型生成" if degraded else "",
+            refused=prepared.refused,
+            refusal_reason=prepared.refusal_reason,
+            grading=prepared.grading,
+            citation_check=citation_check.model_dump(),
             elapsed_ms=int((time.perf_counter() - started) * 1000),
         )
 
@@ -515,10 +623,17 @@ class GenerationService:
             "conflicts": prepared.conflicts,
             "degraded": degraded,
             "degraded_reason": "未配置 LLM_API_KEY，回答由检索证据直接拼装" if degraded else "",
+            "refused": prepared.refused,
+            "refusal_reason": prepared.refusal_reason,
+            "grading": prepared.grading,
         }
 
         t = time.perf_counter()
-        if degraded:
+        if prepared.refused:
+            collected = _refusal_answer(prepared.refusal_reason)
+            for piece in _iter_text(collected):
+                yield {"type": "delta", "text": piece}
+        elif degraded:
             for piece in _iter_text(_compose_degraded_answer(prepared)):
                 yield {"type": "delta", "text": piece}
             collected = _compose_degraded_answer(prepared)
@@ -540,13 +655,25 @@ class GenerationService:
             )
 
         prepared.stages.append(
-            StageInfo(name="generate", elapsed_ms=int((time.perf_counter() - t) * 1000),
-                      detail="stub" if degraded else self.c.llm.model)
+            StageInfo(
+                name="generate",
+                elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail="refused（未调用生成模型）" if prepared.refused else ("stub" if degraded else self.c.llm.model),
+            )
+        )
+        raw_citations = [] if prepared.refused else self._citations(prepared.evidences, collected)
+        citations, citation_check = validate_citations(raw_citations, prepared.evidences)
+        prepared.stages.append(
+            StageInfo(
+                name="citation_check", elapsed_ms=0,
+                detail=f"逐字校验 {citation_check.checked} 条，保留 {citation_check.kept} 条，丢弃 {len(citation_check.dropped)} 条",
+            )
         )
         yield {
             "type": "done",
-            "citations": [c.model_dump() for c in self._citations(prepared.evidences, collected)],
+            "citations": [c.model_dump() for c in citations],
             "stages": [s.model_dump() for s in prepared.stages],
+            "citation_check": citation_check.model_dump(),
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
         }
 
@@ -710,6 +837,17 @@ def _compose_degraded_answer(prepared: Prepared) -> str:
         "配置 LLM_API_KEY 后，本处将输出基于上述证据的模型回答。",
     ]
     return "\n".join(lines)
+
+
+def _refusal_answer(reason: str) -> str:
+    """确定性拒答文案：明确说没有证据，不编造、不调用模型。"""
+    head = "证据不足，无法给出有出处的回答。"
+    detail = f"（{reason}）" if reason else ""
+    return (
+        f"{head}{detail}\n\n"
+        "请换一种问法，或用 -p / 论文库指定具体论文后重试。"
+        "本项目不会在没有证据时编造答案。"
+    )
 
 
 def _iter_text(text: str, size: int = 24):

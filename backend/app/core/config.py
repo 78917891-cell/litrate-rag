@@ -98,6 +98,11 @@ class Settings(BaseSettings):
     # ---------- Agentic 证据门禁 ----------
     # LLM 判断证据是否充分；不足时改写查询二次检索。stub/失败自动跳过。
     AGENTIC_SUFFICIENCY_ENABLED: bool = True
+    # 逐条证据分级：剔除 irrelevant 证据，全部剔除时拒答且不调用生成模型。
+    # 独立 Prompt grading-v1；stub/解析失败时保留全部证据，不打断回答。
+    EVIDENCE_GRADING_ENABLED: bool = True
+    # 拒答文案的开关：无证据或分级后无可用证据时生效（确定性判断，不依赖模型）
+    REFUSAL_GATE_ENABLED: bool = True
     # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
     CACHE_ENABLED: bool = True
 

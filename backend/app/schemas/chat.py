@@ -115,6 +115,10 @@ class ChatResponse(BaseModel):
     conflicts: list[dict] = Field(default_factory=list)
     degraded: bool = False
     degraded_reason: str = ""
+    refused: bool = False  # 证据分级后无可用证据：确定性拒答，未调用生成模型
+    refusal_reason: str = ""
+    grading: dict = Field(default_factory=dict)  # 逐条证据分级结果
+    citation_check: dict = Field(default_factory=dict)  # 引用逐字校验结果
     elapsed_ms: int = 0
 
 
