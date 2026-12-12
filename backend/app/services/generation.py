@@ -26,10 +26,20 @@ from app.pipelines.evidence_grading import (
     filter_irrelevant,
     parse_grading,
 )
+from app.pipelines.claim_check import (
+    check_claims,
+    summary_line as claims_summary,
+    to_report as claims_report,
+)
 from app.pipelines.faithfulness import (
     build_faithfulness_messages,
     parse_faithfulness,
     to_report as faithfulness_report,
+)
+from app.pipelines.typed_answer import (
+    build_typed_answer,
+    summary_line as fields_summary,
+    to_report as fields_report,
 )
 from app.pipelines.reflexion import (
     ReflexionVerdict,
@@ -659,6 +669,56 @@ class GenerationService:
 
     _faithfulness_version = "faithfulness-v1"
 
+    # ------------------------------------------------------------------ 逐句核查与结构化答案
+    def _check_claims(
+        self, text: str, prepared: Prepared, stages: list[StageInfo]
+    ) -> dict:
+        """逐句主张核查：把答案拆成独立主张，逐条定位证据块并标支撑档位。
+
+        规则版（claim-lex-v1），不调用模型，stub 环境同样生效；只写报告，不改写答案。
+        与 faithfulness 互补：那个判整体，这个指出具体哪一句没有出处。
+        """
+        enabled = getattr(self.c.settings, "CLAIM_CHECK_ENABLED", True)
+        if not enabled or prepared.refused or not (text or "").strip():
+            stages.append(StageInfo(
+                name="claim_check", elapsed_ms=0,
+                detail="已关闭/拒答/空答案 → 跳过逐句核查",
+            ))
+            return claims_report(check_claims("", []))
+
+        t = time.perf_counter()
+        verdict = check_claims(text, prepared.blocks)
+        stages.append(StageInfo(
+            name="claim_check",
+            elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=claims_summary(verdict),
+        ))
+        return claims_report(verdict)
+
+    def _build_answer_fields(
+        self, req: ChatRequest, text: str, prepared: Prepared, stages: list[StageInfo]
+    ) -> dict:
+        """结构化答案抽取：按提问类型套用固定字段，抽不到就标缺失，不猜数值。
+
+        规则抽取（typed-answer-v1），与检索层拒答区分：那是"没证据"，这是"有证据但无字段"。
+        """
+        enabled = getattr(self.c.settings, "TYPED_ANSWER_ENABLED", True)
+        if not enabled or prepared.refused or not (text or "").strip():
+            stages.append(StageInfo(
+                name="typed_answer", elapsed_ms=0,
+                detail="已关闭/拒答/空答案 → 跳过结构化抽取",
+            ))
+            return fields_report(build_typed_answer("", "", []))
+
+        t = time.perf_counter()
+        typed = build_typed_answer(req.question, text, prepared.blocks)
+        stages.append(StageInfo(
+            name="typed_answer",
+            elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=fields_summary(typed),
+        ))
+        return fields_report(typed)
+
     async def _reflexion_rebuild(
         self, req: ChatRequest, prepared: Prepared, missing: tuple[str, ...], top_k: int
     ) -> Prepared | None:
@@ -834,6 +894,8 @@ class GenerationService:
                 detail=f"逐字校验 {citation_check.checked} 条，保留 {citation_check.kept} 条，丢弃 {len(citation_check.dropped)} 条",
             )
         )
+        claims_result = self._check_claims(text, prepared, prepared.stages)
+        fields_result = self._build_answer_fields(req, text, prepared, prepared.stages)
         return ChatResponse(
             session_id=req.session_id,
             question=req.question,
@@ -852,6 +914,8 @@ class GenerationService:
             citation_check=citation_check.model_dump(),
             faithfulness=faith_report,
             reflexion=reflex_report,
+            claims=claims_result,
+            answer_fields=fields_result,
             elapsed_ms=int((time.perf_counter() - started) * 1000),
         )
 
@@ -955,6 +1019,8 @@ class GenerationService:
                     logger.warning("reflexion_stream_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
                     reflex_report = {"prompt_version": "reflexion-v1", "error": type(exc).__name__}
         faith_report = await self._check_faithfulness(req, collected, prepared, prepared.stages)
+        claims_result = self._check_claims(collected, prepared, prepared.stages)
+        fields_result = self._build_answer_fields(req, collected, prepared, prepared.stages)
         yield {
             "type": "done",
             "citations": [c.model_dump() for c in citations],
@@ -962,6 +1028,8 @@ class GenerationService:
             "citation_check": citation_check.model_dump(),
             "faithfulness": faith_report,
             "reflexion": reflex_report,
+            "claims": claims_result,
+            "answer_fields": fields_result,
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
         }
 

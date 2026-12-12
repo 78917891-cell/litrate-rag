@@ -1,4 +1,4 @@
-"""RAG 失败诊断门诊：把 Bad Case 归入 P01–P12 模式并给出最小结构性修复。
+"""RAG 失败诊断门诊：把 Bad Case 归入 P01–P16 模式并给出最小结构性修复。
 
 借鉴 awesome-llm-apps 的 rag_failure_diagnostics_clinic，但做了两点本地化：
 1. 规则优先、离线可跑——没有 API Key 也能给出确定归因，不伪造 LLM 结论；
@@ -25,7 +25,7 @@ class Pattern:
     minimal_fix: str
 
 
-# 12 类可复用失败模式：名字沿用原项目，修复建议换成 Literag 能落地的动作
+# 16 类可复用失败模式：P01–P12 沿用原项目，P13–P16 为本项目按实际 Bad Case 补充
 FAILURE_PATTERNS: dict[str, Pattern] = {
     "P01": Pattern("接地漂移 / 幻觉", "答案 confident 但与证据矛盾或含证据外数字",
                    "收紧 EVIDENCE_CONFIDENCE_GATE，开启 grading-v1 拒答门禁；复核数值保真率"),
@@ -51,6 +51,14 @@ FAILURE_PATTERNS: dict[str, Pattern] = {
                    "对照 .env.example 检查 EMBED_PROVIDER / QDRANT_MODE；用 cli info 查实际能力"),
     "P12": Pattern("多论文 / 多请求串扰", "两篇论文的答案混在一起或并发下状态错乱",
                    "检查 paper_ids 过滤与 session_id；开启冲突检测核对跨论文指标"),
+    "P13": Pattern("有证据却敷衍作答", "证据已含明确答案，回复却说资料不足或无法确定",
+                   "用 claim-check-v1 复核该证据是否被误判为未支撑；复核 EVIDENCE_CONFIDENCE_GATE 是否过紧"),
+    "P14": Pattern("数值漂移 / 单位错配", "数值与原文不符，或百分比与小数混用（45.2 与 0.452）",
+                   "用 typed-answer-v1 的 value 字段与证据做数值比对；指标抽取统一单位后再入库"),
+    "P15": Pattern("引用错配", "引用了 [E3] 但内容其实来自 E5，或页码与内容对不上",
+                   "跑 citation_check 定位被丢弃的引用；用 claim-check-v1 的 citation_matched=false 找错配句"),
+    "P16": Pattern("证据预算裁空导致拒答", "证据本来够用，却被分级或预算裁掉后整体拒答",
+                   "复核 evidence_grading 的 irrelevant 判定与证据预算；用 -p 锁定单篇缩小召回面"),
 }
 
 # 用户点踩时选的错误类型 → 主模式（都是 Literag 真实使用的枚举）
@@ -74,6 +82,11 @@ _KEYWORD_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"多篇|两篇|串论文|混淆|冲突", re.I), "P12"),
     (re.compile(r"指标|数值|mIoU|准确率|百分比|%", re.I), "P09"),
     (re.compile(r"幻觉|编造|没有出处|证据不足", re.I), "P01"),
+    # P13–P16 的关键词刻意避开前十类的词面，且追加在末尾，不改变既有归因顺序
+    (re.compile(r"敷衍|明明(?:提到|写了|有)|资料不足|无法确定|说没有", re.I), "P13"),
+    (re.compile(r"单位|百分比|小数|数值(?:对不上|不符|漂移)|差一点", re.I), "P14"),
+    (re.compile(r"引用错|张冠李戴|编号(?:对不上|错)|出处(?:错|不对)", re.I), "P15"),
+    (re.compile(r"拒答|整体说(?:没有|不足)|被裁|预算", re.I), "P16"),
 ]
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)

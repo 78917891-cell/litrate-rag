@@ -125,6 +125,8 @@ class ChatResponse(BaseModel):
     citation_check: dict = Field(default_factory=dict)  # 引用逐字校验结果
     faithfulness: dict = Field(default_factory=dict)  # 生成后忠实度自检（Self-RAG）
     reflexion: dict = Field(default_factory=dict)  # 答案层反思结果
+    claims: dict = Field(default_factory=dict)  # 逐句主张核查（Trustworthy RAG）
+    answer_fields: dict = Field(default_factory=dict)  # 结构化答案字段（Typed RAG）
     elapsed_ms: int = 0
 
 

@@ -134,6 +134,13 @@ class Settings(BaseSettings):
     # 答案层轻量反思（Reflexion / Self-RAG 思路）：答案不充分时带缺失要点再检索并重生一次。
     # 严格限 1 轮；stub/失败自动跳过；independent Prompt reflexion-v1。
     REFLEXION_ENABLED: bool = True
+    # 逐句主张核查（Trustworthy RAG 思路）：把答案拆成独立主张，逐条定位证据块并标
+    # supported/partial/unsupported。纯规则 claim-lex-v1，零模型，stub 同样生效；
+    # 只写报告不改写答案。与 faithfulness 互补：那个判整体，这个指出哪句没出处。
+    CLAIM_CHECK_ENABLED: bool = True
+    # 结构化答案抽取（Typed RAG 思路）：按提问类型套用固定字段（dataset/metric/value 等），
+    # 抽不到就标缺失、关键字段全空则确定性拒答。规则 typed-answer-v1，绝不猜数值。
+    TYPED_ANSWER_ENABLED: bool = True
     # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
     CACHE_ENABLED: bool = True
 
