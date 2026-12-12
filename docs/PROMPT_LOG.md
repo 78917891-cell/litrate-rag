@@ -632,6 +632,46 @@ Athina 云端评测（付费且需外网，与"可离线复现"的赛事约束�
 
 ---
 
+## 6.20 借鉴 OpenViking：免检索、分级检索、L0 摘要路由与数据新鲜度（第 36 轮 · 2026-12-12）
+
+**来源**：`volcengine/OpenViking`（Agent 上下文数据库，AGPLv3，近万文件）。
+它主体是 `viking://` 虚拟文件系统、session 记忆与 VikingBot——与 Literag 的离线学术研读
+场景不匹配，且 AGPLv3 与主项目许可证冲突。逐项比对后只取四个机制形状，
+用 Literag 现有纯函数/规则风格重写，**不搬代码、不引新依赖、不碰服务架构**。
+用户四项全选，收尾方式为验证后本地提交。
+
+**落地**：
+1. **免检索意图判断**（`pipelines/no_retrieve.py`，`no-retrieve-v1`）：
+   IntentAnalyzer 的「0 个查询」分支——问候/致谢/元问题直接确定性回复，
+   跳过 embedding+BM25+精排。保守策略：含任意学术信号（数字/图表/领域词/问号）或
+   `history_len>0` 一律照常检索。`_prepare` 早返回 `direct_answer`，answer/stream 两条路径都接。
+   **与 §6.17 的拒答严格区分**：拒答是"查了没证据"，免检索是"本就不需要查"。
+2. **QUICK / THINKING 分级检索**（`retrieval.py`）：simple → QUICK 跳过 CrossEncoder，
+   沿用 RRF 融合序（把 fused_score 写进 rerank_score 保持门控口径）；complex/cross_paper
+   → THINKING 按 `RETRIEVAL_QUICK_DEPTH_FACTOR=2` 加深召回再精排。轨迹增 `retrieval_mode`。
+3. **L0 摘要前置路由**（`pipelines/l0_routing.py`，`l0-abstract-v1`）：
+   "先读摘要再读正文"——cross_paper 且候选 >max_keep 篇时，用论文 abstract 词面得分
+   筛出该深挖的几篇（标题权重 0.6 / 摘要 0.4），缩小下游召回的 paper_ids。
+   显式 paper_ids、全 0 分、异常一律回退全量；至少保留 min_keep 篇。
+4. **数据新鲜度追踪**（`pipelines/freshness.py` + `cli freshness`）：
+   借鉴 `pending_child_changes`——对比论文 content_hash / 记录分块数与当前索引状态，
+   标 fresh/stale/pending/missing_hash。与 §6.18 的 `index_config` 互补：
+   一个管**配置漂移**，一个管**数据陈旧**。只读告警，报告落 `data/freshness.json`（gitignore）。
+   实测检出 1 篇论文 `missing_hash`（真实数据信号，非造数）。
+
+**两个真 bug（写测试时发现）**：
+- L0 路由初版在中文问句对英文摘要上**全 0 分**形同虚设——把路由调用从原问题挪到
+  `expand_query` 扩展后的英文术语之后才修好；另一次是"至少保留 min_keep 篇"没兑现
+  （正例不足 2 篇时只留 1 篇），改为按全量分数排序后补齐。
+- Freshness 初版把 `vector_points=0`（调用方未提供分论文向量计数）误判为"向量落后 → pending"，
+  导致本该 fresh 的论文全变 pending；改为只有 `vector_points>0` 且小于记录分块数才算落后。
+  这类 bug 只看"功能有没有跑"发现不了，必须断言具体状态与边界。
+
+**验证**：完整 pytest **457 passed / 1 skipped**（§6.19 当时 431，本轮 +26）；
+`cli freshness` 实测 3 篇论文（fresh 2 / pending 1）；一键验收、数字收据、Qdrant 均复检通过。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

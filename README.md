@@ -67,6 +67,10 @@
 44. **生成后忠实度自检**（借鉴 Self-RAG 的 Hallucination / Answer Grader）：生成完成后独立判断答案是否被证据支撑（grounded）、是否回答了问题（relevant），只写 trace / 响应字段不改写答案；stub / 失败判 unknown（Prompt 独立版本 `faithfulness-v1`）
 45. **上下文句子级压缩**（借鉴 Contextual Compression）：送生成前按 query 词面命中与图/表锚点保留相关句，先于 token 预算截断；纯规则无模型，只缩 prompt 文本不动证据原文，引用逐字校验口径不变
 46. **答案层轻量反思**（借鉴 Reflexion）：答案不充分时输出结构化缺失要点，带反馈二次检索并重生成一次（严格限 1 轮）；流式入口只判定不重生成，避免用户看到两段答案（Prompt 独立版本 `reflexion-v1`）
+47. **免检索意图判断**（借鉴 OpenViking 的 0-query 分支）：问候/致谢/能力询问等无需文献的输入直接确定性回复，跳过 embedding+BM25+精排；含任何学术信号或有对话历史一律照常检索，与"有证据但拒答"严格区分
+48. **QUICK / THINKING 分级检索**（借鉴 OpenViking）：simple 问题 QUICK 档跳过 CrossEncoder 直接用 RRF 融合序，complex/cross_paper 才 THINKING 档按 2× 深度召回再精排；档位可配置并写进轨迹
+49. **L0 摘要前置路由**（借鉴 OpenViking 先读摘要再读正文）：cross_paper 且候选 ≥N 篇时，先用论文 abstract 词面得分筛出该深挖的几篇，只对入选论文做下游召回；用双语扩展后的英文术语打分，显式指定论文时尊重用户选择，失败回退全量
+50. **数据新鲜度追踪**（借鉴 OpenViking freshness）：`cli freshness` 对比论文内容哈希/记录分块数与当前索引状态，标 fresh/stale/pending/missing_hash，与 `index_config`（配置漂移）互补；只告警不删数据，报告落 `data/freshness.json`（不入库）
 
 ---
 
@@ -548,6 +552,7 @@ pip install magic-pdf[full] && mineru-models-download
 
 ```bash
 python -m app.cli info                                  # 查看运行时能力
+python -m app.cli freshness                             # 数据新鲜度检查（只告警不改数据）
 python -m app.cli ingest ~/papers/a.pdf ~/papers/b.pdf  # 离线导入
 python -m app.cli ask "Figure 3 说明了什么结论？"         # 命令行提问
 ```
@@ -664,10 +669,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，431 个用例）
+### 8.1 单元测试（pytest，457 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 431 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 457 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -762,7 +767,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 431 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 457 个（pytest；另有 1 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
@@ -853,6 +858,26 @@ index_config   version_mismatch    # 快照版本升级，需人工核对
 | 答案层反思 | 生成后 | `reflexion` 字段 + stage `reflexion` | stub/异常 → 沿用首轮答案 |
 
 四道护栏都遵循同一原则：**增强信号绝不打断主链路**。四项各有独立 Prompt 版本（`hyde-v1` / `context-lex-v1` 规则版 / `faithfulness-v1` / `reflexion-v1`），答案生成 Prompt 仍为 v1.3。非流式 `/chat` 在反思判不充分时会带缺失要点二次检索并重生成一次（严格限 1 轮）；流式 SSE 只做判定并在 `done` 帧报告，不重生成，避免用户看到两段答案。
+
+### 9.7 免检索、分级检索与数据新鲜度（借鉴 OpenViking）
+
+本轮借鉴 `volcengine/OpenViking`（Agent 上下文数据库，AGPLv3）的四个机制形状，**只取机制不搬代码**——不引入它的虚拟文件系统 / VikingBot / 服务架构，用 Literag 现有纯函数风格重写。
+
+```
+python -m app.cli freshness        # 数据新鲜度检查 -> data/freshness.json（不入库）
+```
+
+| 能力 | 触发层 | 观测位置 | 失败/降级 |
+| --- | --- | --- | --- |
+| 免检索意图判断 | 生成前（`_prepare`） | stage `no_retrieve` + `direct_answer` | 有学术信号/有历史 → 照常检索 |
+| QUICK / THINKING 分级 | 检索 | stage `retrieval_mode` + `trace.retrieval_mode` | 关闭 → 固定 THINKING |
+| L0 摘要前置路由 | 检索（召回前筛论文） | stage `l0_routing` + `trace.l0_route` | 全 0 分/显式指定/异常 → 全量检索 |
+| 数据新鲜度 | CLI 只读检查 | `cli freshness` + `data/freshness.json` | 只告警，不改数据 |
+
+- **免检索 vs 拒答严格区分**：前者是"这问题本就不需要文献"（问候/致谢/元问题，确定性回复）；后者是"查了但没证据"（`refusal_gate`）。含任意学术信号或带对话历史一律不判免检索。
+- **QUICK 档**把 `fused_score` 写进 `rerank_score`，保持门控与轨迹口径不变，只省一次 CrossEncoder 推理。
+- **L0 路由**用 `expand_query` 后的英文术语给论文 abstract 打分，解决中文问句对英文摘要全 0 分的问题；至少保留 `L0_ROUTING_MAX_KEEP` 中的下限篇数，绝不裁太窄。
+- **freshness 与 index_config 互补**：`index_config` 管配置漂移（检索参数换了），`freshness` 管数据陈旧（正文/分块变了但派生索引没同步）；后者检出 stale 时建议 `cli reindex`，只读不自动修。
 
 ---
 
