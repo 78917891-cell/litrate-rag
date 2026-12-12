@@ -97,6 +97,17 @@ class Settings(BaseSettings):
     # 只改 prompt 文本，不动证据原文，引用逐字校验口径不变。
     CONTEXT_COMPRESSION_ENABLED: bool = True
     CONTEXT_COMPRESSION_MAX_SENTENCES: int = 6
+    # 免检索意图判断（借鉴 OpenViking 的 0-query 分支）：问候/能力询问等
+    # 无需文献的输入直接跳过 embedding+BM25+精排，确定性回复；与拒答严格区分。
+    NO_RETRIEVE_ENABLED: bool = True
+    # QUICK / THINKING 分级检索（借鉴 OpenViking）：simple 问题 QUICK 跳过 CrossEncoder
+    # 精排直接用融合序；complex/cross_paper 才 THINKING 按 QUICK_DEPTH_FACTOR 加深召回再精排。
+    RETRIEVAL_MODE_ENABLED: bool = True
+    RETRIEVAL_QUICK_DEPTH_FACTOR: int = 2
+    # L0 摘要前置路由（借鉴 OpenViking 先读摘要再读正文）：cross_paper 且候选≥N 篇时，
+    # 先用论文 abstract 词面筛篇，只对入选论文做下游召回；纯规则、失败回退全量。
+    L0_ROUTING_ENABLED: bool = True
+    L0_ROUTING_MAX_KEEP: int = 4
     # HyDE 假设文档检索（借鉴 HyDE RAG）：LLM 先写一段"假设的英文论文片段"，
     # 用它而非原问题做向量召回，桥接中文提问与英文论文库的语义错位。
     # 独立 Prompt hyde-v1；stub/失败自动跳过，回退到原稠密召回。
@@ -147,6 +158,7 @@ class Settings(BaseSettings):
         "ADAPTIVE_RECALL_MIN_EVIDENCE", "ADAPTIVE_RECALL_DEPTH_FACTOR",
         "FEEDBACK_SIGNAL_WINDOW_DAYS", "FEEDBACK_SIGNAL_MIN_SUPPORT",
         "FEEDBACK_SIGNAL_MAX_TERMS", "CONTEXT_COMPRESSION_MAX_SENTENCES",
+        "RETRIEVAL_QUICK_DEPTH_FACTOR", "L0_ROUTING_MAX_KEEP",
     )
     @classmethod
     def _check_adaptive_positive(cls, v: int) -> int:

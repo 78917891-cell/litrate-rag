@@ -18,6 +18,7 @@ from app.pipelines.agentic import (
 from app.pipelines.citation_check import validate_citations
 from app.pipelines.chunking import estimate_tokens
 from app.pipelines.context_compression import compress_blocks
+from app.pipelines.no_retrieve import DIRECT_ANSWER, decide_retrieval
 from app.pipelines.conflict import detect_conflicts, format_conflict_hint
 from app.pipelines.evidence_grading import (
     GRADING_PROMPT_VERSION,
@@ -124,6 +125,8 @@ class Prepared:
     refused: bool = False
     refusal_reason: str = ""
     grading: dict = field(default_factory=dict)
+    # 免检索：问候/元问题直接给确定性回复，不走检索与生成
+    direct_answer: str = ""
 
 
 class GenerationService:
@@ -155,6 +158,22 @@ class GenerationService:
     # ------------------------------------------------------------------ 准备
     async def _prepare(self, req: ChatRequest) -> Prepared:
         stages: list[StageInfo] = []
+
+        # 0-) 免检索判断（OpenViking 0-query 分支）：问候/元问题直接确定性回复，
+        # 不烧 embedding/BM25/精排；有对话历史时保守跳过此判断。
+        decision = decide_retrieval(
+            req.question,
+            enabled=getattr(self.c.settings, "NO_RETRIEVE_ENABLED", True),
+            history_len=len(req.history),
+        )
+        if decision.skip:
+            stages.append(StageInfo(name="no_retrieve", elapsed_ms=0, detail=decision.reason))
+            return Prepared(
+                question=req.question,
+                rewritten=req.question,
+                stages=stages,
+                direct_answer=DIRECT_ANSWER,
+            )
 
         # 0) 查询意图识别 → 决定召回深度与证据 token 预算（自适应检索，非固定参数）
         intent = classify_intent(req.question)
@@ -329,6 +348,8 @@ class GenerationService:
             adaptive_reason=getattr(outcome, "adaptive_reason", ""),
             adaptive_gain=getattr(outcome, "adaptive_gain", 0),
             feedback_terms=list(getattr(outcome, "feedback_terms", [])),
+            retrieval_mode=getattr(outcome, "retrieval_mode", "thinking"),
+            l0_route=getattr(outcome, "l0_route", {}),
             candidates=candidates,
         )
 
@@ -776,6 +797,21 @@ class GenerationService:
         prepared = await self._prepare(req)
         t = time.perf_counter()
         degraded = self.c.llm.is_stub
+
+        if prepared.direct_answer:
+            # 免检索：确定性回复，不调用任何模型、不做引用校验
+            prepared.stages.append(StageInfo(
+                name="generate", elapsed_ms=0, detail="免检索确定性回复（未调用生成模型）",
+            ))
+            return ChatResponse(
+                session_id=req.session_id,
+                question=req.question,
+                answer=prepared.direct_answer,
+                stages=prepared.stages,
+                degraded=False,
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+            )
+
         intent = classify_intent(req.question)
         top_k = adaptive_top_k(intent, self.c.settings.RERANK_TOP_K)
 
@@ -824,6 +860,24 @@ class GenerationService:
         started = time.perf_counter()
         prepared = await self._prepare(req)
         degraded = self.c.llm.is_stub
+        if prepared.direct_answer:
+            # 免检索：逐字吐出确定性回复后直接 done，不调用模型
+            for piece in _iter_text(prepared.direct_answer):
+                yield {"type": "delta", "text": piece}
+            prepared.stages.append(StageInfo(
+                name="generate", elapsed_ms=0, detail="免检索确定性回复（未调用生成模型）",
+            ))
+            yield {
+                "type": "done",
+                "citations": [],
+                "stages": [s.model_dump() for s in prepared.stages],
+                "citation_check": {},
+                "faithfulness": {},
+                "reflexion": {},
+                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            }
+            return
+
         yield {
             "type": "meta",
             "rewritten": prepared.rewritten,

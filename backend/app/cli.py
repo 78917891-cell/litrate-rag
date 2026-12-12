@@ -2,6 +2,7 @@
 
 用法（在 backend 目录执行）：
     python -m app.cli info
+    python -m app.cli freshness        # 数据新鲜度检查 -> data/freshness.json
     python -m app.cli ingest a.pdf b.pdf
     python -m app.cli reindex            # 重建所有 ready 论文的索引
     python -m app.cli reindex -p <paper_id>
@@ -52,6 +53,38 @@ def cmd_info(_args) -> int:
     print(f"  {'papers':14s} {len(c.papers.list_all())}")
     c.close()
     return 0
+
+
+def cmd_freshness(_args) -> int:
+    """数据新鲜度检查（OpenViking freshness 思路）：只告警，不改数据。"""
+    from app.pipelines.freshness import aggregate, evaluate_paper, to_dict
+
+    c = _container()
+    all_papers = c.papers.list_all()
+    items = []
+    for p in all_papers:
+        actual = len(c.papers.iter_indexed_chunks(p.paper_id))
+        items.append(evaluate_paper(
+            paper_id=p.paper_id,
+            title=p.title,
+            content_hash=p.content_hash,
+            recorded_chunks=p.n_chunk,
+            actual_chunks=actual,
+            vector_points=c.vector.count(),  # 全局点数，仅作上下文展示
+            status=p.status,
+        ))
+    report = aggregate(items)
+    data = to_dict(report)
+    print("=== Literag 数据新鲜度 ===")
+    print(f"  {'overall':14s} {report.overall}")
+    print(f"  {'papers':14s} {report.total_papers}（fresh {report.fresh} / stale {report.stale} / pending {report.pending}）")
+    for p in data["papers"]:
+        print(f"  - {p['paper_id'][:12]:12s} {p['status']:12s} {p['reason']}")
+    out = c.settings.DATA_DIR / "freshness.json"
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"  报告已写入 {out}")
+    c.close()
+    return 0 if report.stale == 0 else 1
 
 
 def cmd_ingest(args) -> int:
@@ -191,6 +224,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("info", help="查看运行时能力与库存").set_defaults(func=cmd_info)
+    sub.add_parser("freshness", help="数据新鲜度检查（只告警不改数据）").set_defaults(func=cmd_freshness)
 
     p_ingest = sub.add_parser("ingest", help="导入 PDF 论文")
     p_ingest.add_argument("files", nargs="+")

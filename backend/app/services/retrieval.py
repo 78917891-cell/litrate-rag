@@ -10,6 +10,8 @@ from app.core.logging import get_logger
 from app.domain.entities import Chunk, Element, ElementType, Hit
 from app.pipelines.feedback_signals import collect_feedback_terms
 from app.pipelines.hyde import HYDE_PROMPT_VERSION, build_hyde_messages, parse_hyde
+from app.pipelines.l0_routing import PaperL0, route_papers
+from app.pipelines.query_plan import INTENT_SIMPLE, classify_intent
 from app.pipelines.lexicon import expand_query
 from app.pipelines.maxsim import MAXSIM_VERSION, blend_scores, maxsim_score
 from app.pipelines.query_plan import classify_intent, multi_query_views
@@ -114,6 +116,10 @@ class RetrievalOutcome:
     # HyDE：假设文档是否启用、模型生成的假设片段（写进轨迹可解释）
     hyde_enabled: bool = False
     hyde_document: str = ""
+    # QUICK / THINKING 检索档位（OpenViking 思路）
+    retrieval_mode: str = "thinking"
+    # L0 摘要前置路由报告
+    l0_route: dict = field(default_factory=dict)
     # 低置信自适应补召回：是否触发、触发原因、有效证据净增
     adaptive_recall: bool = False
     adaptive_reason: str = ""
@@ -311,14 +317,77 @@ class RetrievalService:
         return hits, hypo
 
     async def retrieve(
-        self, query: str, paper_ids: list[str] | None = None, top_k: int | None = None
+        self, query: str, paper_ids: list[str] | None = None, top_k: int | None = None,
+        mode: str | None = None,
     ) -> RetrievalOutcome:
         settings = self.c.settings
         k = top_k or settings.RERANK_TOP_K
         stages: list[StageInfo] = []
 
+        # QUICK / THINKING 分级（借鉴 OpenViking）：
+        # QUICK（simple）直接按融合序出候选，不跑 CrossEncoder；
+        # THINKING（complex/cross_paper）按 QUICK_DEPTH_FACTOR 加深召回再精排。
+        mode_enabled = getattr(settings, "RETRIEVAL_MODE_ENABLED", True)
+        if mode is None:
+            intent = classify_intent(query)
+            mode = "quick" if (mode_enabled and intent == INTENT_SIMPLE) else "thinking"
+        depth = (
+            max(2, getattr(settings, "RETRIEVAL_QUICK_DEPTH_FACTOR", 2))
+            if mode == "thinking" and mode_enabled else 1
+        )
+        dense_k = settings.TOP_K_DENSE * depth
+        sparse_k = settings.TOP_K_SPARSE * depth
+        stages.append(StageInfo(
+            name="retrieval_mode", elapsed_ms=0,
+            detail=(
+                f"{mode.upper()}：召回深度 dense={dense_k}/sparse={sparse_k}"
+                + ("；跳过 CrossEncoder 精排" if mode == "quick" else "；加深召回后精排")
+                if mode_enabled else "已关闭 → 固定 THINKING 深度"
+            ),
+        ))
+
         # 0) 中英双语查询扩展（中文用户 × 英文论文库的跨语言桥接）
+        # 提前到 L0 路由之前：路由打分也用扩展后的英文术语，避免中文问句对英文摘要全 0 分。
         expanded, lex_hits = expand_query(query)
+
+        # 0-) L0 摘要前置路由（OpenViking 先读摘要再读正文）：跨论文且候选较多时，
+        # 先用论文 abstract 筛出该深挖的几篇，缩小后续所有召回的 paper_ids 范围。
+        l0_report = {}
+        if getattr(settings, "L0_ROUTING_ENABLED", True):
+            try:
+                intent_now = classify_intent(query)
+                all_papers = self.c.papers.list_all()
+                l0_input = [
+                    PaperL0(paper_id=p.paper_id, title=p.title, abstract=p.abstract)
+                    for p in all_papers
+                ]
+                routed_ids, route = route_papers(
+                    expanded, l0_input,
+                    enabled=True,
+                    intent=intent_now,
+                    explicit_ids=list(paper_ids) if paper_ids else None,
+                    max_keep=getattr(settings, "L0_ROUTING_MAX_KEEP", 4),
+                )
+                l0_report = {
+                    "version": route.version,
+                    "candidate_papers": route.candidate_papers,
+                    "kept_papers": route.kept_papers,
+                    "kept_ids": route.kept_ids,
+                    "reason": route.reason,
+                }
+                if routed_ids:
+                    paper_ids = routed_ids
+                stages.append(StageInfo(
+                    name="l0_routing", elapsed_ms=0,
+                    detail=route.reason or f"L0 不筛选（{route.candidate_papers} 篇全检）",
+                ))
+            except Exception as exc:  # noqa: BLE001 - 路由失败回退全量检索
+                logger.warning("l0_routing_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                l0_report = {"error": type(exc).__name__}
+                stages.append(StageInfo(
+                    name="l0_routing", elapsed_ms=0,
+                    detail=f"L0 路由失败，回退全量检索：{type(exc).__name__}",
+                ))
 
         # 0.5) 交叉引用锚点：问题提到某张图/表/公式时，注入锚点同义词，
         # 让"正文分析句 + 原图 + caption"三件套都能被召回（普通 RAG 常只召回 caption）
@@ -360,7 +429,7 @@ class RetrievalService:
         t = time.perf_counter()
         vec = await self.c.embedder.embed_one(expanded)
         dense = await asyncio.to_thread(
-            self.c.vector.search, vec, settings.TOP_K_DENSE, list(paper_ids) if paper_ids else None
+            self.c.vector.search, vec, dense_k, list(paper_ids) if paper_ids else None
         )
         stages.append(StageInfo(name="dense_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
                                 detail=f"{len(dense)} hits"))
@@ -373,7 +442,7 @@ class RetrievalService:
             view_vecs = await self.c.embedder.embed(views)
             view_results = await asyncio.gather(*[
                 asyncio.to_thread(
-                    self.c.vector.search, v, settings.TOP_K_DENSE,
+                    self.c.vector.search, v, dense_k,
                     list(paper_ids) if paper_ids else None,
                 )
                 for v in view_vecs
@@ -382,7 +451,7 @@ class RetrievalService:
             # 截断回 TOP_K_DENSE：保持稠密路召回深度语义一致，避免多视角把候选池放大数倍，
             # 也让下游 _rank_of 给出的 dense_rank 落在稳定区间。
             merged = _rrf_multi([dense] + list(view_results), k=settings.RRF_K)
-            dense = merged[:settings.TOP_K_DENSE]
+            dense = merged[:dense_k]
             stages.append(StageInfo(
                 name="multi_query", elapsed_ms=0,
                 detail=f"{len(views)} 视角扩展并入 dense：{'、'.join(views)}",
@@ -394,12 +463,12 @@ class RetrievalService:
             query, list(paper_ids) if paper_ids else None, stages
         )
         if hyde_hits:
-            dense = _rrf_multi([dense, hyde_hits], k=settings.RRF_K)[:settings.TOP_K_DENSE]
+            dense = _rrf_multi([dense, hyde_hits], k=settings.RRF_K)[:dense_k]
 
         # 2) BM25 稀疏召回
         t = time.perf_counter()
         sparse = await asyncio.to_thread(
-            self.c.bm25.search, sparse_query, settings.TOP_K_SPARSE, list(paper_ids) if paper_ids else None
+            self.c.bm25.search, sparse_query, sparse_k, list(paper_ids) if paper_ids else None
         )
         stages.append(StageInfo(name="bm25_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
                                 detail=f"{len(sparse)} hits"))
@@ -427,10 +496,20 @@ class RetrievalService:
             detail=f"MMR λ={MMR_LAMBDA}：{before_mmr} → {len(fused)} 候选，抑制重复块",
         ))
 
-        # 5) CrossEncoder 精排：取回完整阶梯，前 k 条作为最终证据
+        # 5) 精排：THINKING 用 CrossEncoder；QUICK 跳过（简单问题省一次模型推理），
+        # 直接用 RRF 融合序，并把 fused_score 写进 rerank_score，保持下游门控/轨迹口径一致。
         t = time.perf_counter()
         candidates = self._build_candidates(fused, chunk_map, dense, sparse)
-        ladder = await self._rerank_candidates(candidates, expanded)
+        if mode == "quick" and mode_enabled:
+            for hit in candidates:
+                hit.rerank_score = hit.fused_score
+            ladder = candidates
+            stages.append(StageInfo(
+                name="quick_rank", elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail=f"QUICK：跳过 CrossEncoder，沿用 RRF 融合序（{len(ladder)} 条）",
+            ))
+        else:
+            ladder = await self._rerank_candidates(candidates, expanded)
 
         # 5.4) 轻量 MaxSim 近似重排：补一路逐词精确术语信号。
         # 融合只改最终顺序，rerank_score 原值保留给置信门控，避免改变既有门控口径。
@@ -512,6 +591,8 @@ class RetrievalService:
             feedback_terms=feedback_terms,
             hyde_enabled=bool(hyde_document),
             hyde_document=hyde_document,
+            retrieval_mode=mode,
+            l0_route=l0_report,
         )
 
     def _doc_of(self, hit: Hit, *, parent_map: dict[str, Chunk] | None = None) -> str:

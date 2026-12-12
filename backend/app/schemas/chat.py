@@ -102,6 +102,8 @@ class RetrievalTrace(BaseModel):
     adaptive_reason: str = ""  # 补召回触发原因
     adaptive_gain: int = 0  # 补召回后有效证据净增
     feedback_terms: list[str] = Field(default_factory=list)  # 由差评反馈复用的检索词
+    retrieval_mode: str = "thinking"  # QUICK / THINKING 检索档位（OpenViking 思路）
+    l0_route: dict = Field(default_factory=dict)  # L0 摘要前置路由结果
     candidates: list[TraceCandidate] = Field(default_factory=list)
 
 
