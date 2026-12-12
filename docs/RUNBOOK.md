@@ -130,6 +130,9 @@ http://localhost:6333/dashboard
 ```
 
 > 若用 Qdrant 官方 Windows 二进制：把 `qdrant.exe` 与 `static/`（Web UI 静态资源，取自 `qdrant-web-ui` 的 `dist-qdrant.zip`）放在同一目录直接运行。**缺 `static/` 时 `/dashboard` 会返回 404，但 API 完全正常**，不影响本项目使用。
+>
+> `qdrant.exe` 是**前台进程，终端窗口关掉服务就停**，此时后端会连不上 6333。请单独开一个终端常驻运行它；
+> 若需要开机自启，可用 Windows 计划任务或 `nssm` 注册为服务。数据在 `storage/` 目录，重启不影响内容。
 
 ---
 
