@@ -63,6 +63,10 @@
 40. **轻量 MaxSim 近似重排**（借鉴 ColBERT late interaction 的机制形状）：精排后对每个查询词取与文档词的最大相似度再融合排序，专补 `mIoU` / `Swin-B` / `Fig.3` 这类精确术语；纯词面规则无模型，**不是 ColBERT**，不改 `rerank_score` 与门控口径
 41. **检索难负例挖掘**（借鉴 RAGatouille hard negative mining）：从 20 题评测集与 Bad Case 找出「排名比正例还高却不满足定位器」的块，导出 JSONL 并附 P01–P12 归因，形成「评测 → 难例 → 归因」闭环
 42. **索引配置自描述**（借鉴 `from_index`）：embedding identity 旁附带版本化检索配置快照，加载时对比漂移只告警不删数据；`cli info` 与 `check_qdrant.py` 均可查看
+43. **HyDE 假设文档检索**（借鉴 HyDE RAG）：LLM 先写一段「假设的英文论文片段」，用它而非中文原问题做向量召回，桥接中英跨语言语义错位；作为额外一路按名次并入稠密召回，stub / 失败自动跳过（Prompt 独立版本 `hyde-v1`）
+44. **生成后忠实度自检**（借鉴 Self-RAG 的 Hallucination / Answer Grader）：生成完成后独立判断答案是否被证据支撑（grounded）、是否回答了问题（relevant），只写 trace / 响应字段不改写答案；stub / 失败判 unknown（Prompt 独立版本 `faithfulness-v1`）
+45. **上下文句子级压缩**（借鉴 Contextual Compression）：送生成前按 query 词面命中与图/表锚点保留相关句，先于 token 预算截断；纯规则无模型，只缩 prompt 文本不动证据原文，引用逐字校验口径不变
+46. **答案层轻量反思**（借鉴 Reflexion）：答案不充分时输出结构化缺失要点，带反馈二次检索并重生成一次（严格限 1 轮）；流式入口只判定不重生成，避免用户看到两段答案（Prompt 独立版本 `reflexion-v1`）
 
 ---
 
@@ -660,10 +664,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，406 个用例）
+### 8.1 单元测试（pytest，431 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 406 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 431 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -758,7 +762,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 406 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 431 个（pytest；另有 1 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
@@ -836,6 +840,19 @@ index_config   version_mismatch    # 快照版本升级，需人工核对
 ```
 
 配置漂移**只告警不删数据**；只有 embedding 身份（provider:model:dim）变化才会重建集合——两者语义不同，不能混为一谈。
+
+### 9.6 可信度与检索的四道新护栏（借鉴 rag-cookbooks）
+
+本轮借鉴 `athina-ai/rag-cookbooks` 的四个机制形状（只取机制，不搬 LangChain/LangGraph 与 Athina 云端评测）：
+
+| 能力 | 触发层 | 观测位置 | 失败/降级 |
+| --- | --- | --- | --- |
+| HyDE 假设文档 | 检索（dense 额外一路） | stage `hyde_recall` + 轨迹 `hyde_document` | stub/空输出/异常 → 跳过该路 |
+| 句子级上下文压缩 | 证据组装（预算截断前） | stage `context_compression` | 关闭/无 query → 原样透传 |
+| 生成后忠实度自检 | 生成后 | `faithfulness` 字段 + stage `faithfulness_check` | stub/异常/解析失败 → unknown |
+| 答案层反思 | 生成后 | `reflexion` 字段 + stage `reflexion` | stub/异常 → 沿用首轮答案 |
+
+四道护栏都遵循同一原则：**增强信号绝不打断主链路**。四项各有独立 Prompt 版本（`hyde-v1` / `context-lex-v1` 规则版 / `faithfulness-v1` / `reflexion-v1`），答案生成 Prompt 仍为 v1.3。非流式 `/chat` 在反思判不充分时会带缺失要点二次检索并重生成一次（严格限 1 轮）；流式 SSE 只做判定并在 `done` 帧报告，不重生成，避免用户看到两段答案。
 
 ---
 

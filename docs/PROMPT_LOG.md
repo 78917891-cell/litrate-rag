@@ -588,6 +588,50 @@ Agentic 解析与 stub/真实调用分支；`git diff --check` 通过；一键�
 
 ---
 
+## 6.19 借鉴 rag-cookbooks：HyDE、忠实度自检、句子压缩与答案层反思（第 35 轮 · 2026-12-12）
+
+**来源**：`athina-ai/rag-cookbooks`（15 个 Advanced / Agentic RAG notebook 的教学合集）。
+先逐项比对，确认 Naive / Hybrid / RAG Fusion / Parent Document / Rewrite-Retrieve-Read /
+Corrective / Adaptive / Contextual Compression 中前几项已在 §6.14–6.18 覆盖，
+避免重复借鉴。只取本项目尚未实现的四个机制形状，不搬 LangChain / LangGraph 与
+Athina 云端评测（付费且需外网，与"可离线复现"的赛事约束冲突）。
+
+**用户决策**：四项全选；收尾方式为验证后本地提交。
+
+**落地**：
+1. **HyDE 假设文档检索**（`pipelines/hyde.py` + `retrieval.py`）：
+   LLM 用 `hyde-v1` 写一段英文假设论文片段，以其 embedding 追加一路稠密召回，
+   按 RRF 名次并入 dense；stub / 空输出 / LLM 或 embed 异常全部跳过该路。
+   轨迹新增 `hyde_enabled` / `hyde_document`，stage `hyde_recall` 记录假设片段前 60 字。
+2. **生成后忠实度自检**（`pipelines/faithfulness.py`）：
+   `faithfulness-v1` 独立判断 grounded / relevant，答案与证据一起送审，
+   结果写 `ChatResponse.faithfulness` 与 stage，**不改写答案**。
+   与 §6.17 的 `grading-v1` 分工：后者管"喂给模型的证据"，本模块管"模型吐出的答案"。
+3. **上下文句子级压缩**（`pipelines/context_compression.py`）：
+   `context-lex-v1` 纯规则：首行 `[E*]` 原样保留，正文按中英文句末标点切句，
+   按 query 词面重合 + 图/表/公式锚点打分取前 N 句、按原序拼回。
+   表格 / LaTeX / VLM 解读块跳过（避免切断结构）。只缩 prompt 文本，
+   **不动 `Evidence.text`**，引用逐字校验口径不变。先于 `_fit_budget` 的 token 截断执行。
+4. **答案层轻量反思**（`pipelines/reflexion.py`）：
+   `reflexion-v1` 输出 `sufficient` + 结构化 `missing`（≤3 条）。
+   非流式 `_generate_final` 判不充分时带缺失要点二次检索并重生成一次，**严格限 1 轮**；
+   流式入口在 `done` 帧只判定不重生成，避免用户看到两段答案——这是刻意的产品取舍，
+   因为一旦 token 已吐出，就无法"收回"换成第二版。
+
+**失败与降级口径**（四项统一）：stub / 关闭 / 解析失败 / 调用异常一律返回"未判定"
+或跳过，绝不让增强信号打断主链路。四项 Prompt 版本独立，答案 Prompt 仍为 **v1.3**。
+
+**一个真 bug（写测试时发现）**：句子切分正则初版 `(?<=[。！？；.!?;])\s+` 要求标点后必须有空白，
+中文"句甲。句乙"没有空格就完全不切，压缩形同虚设。
+改为 `(?<=[。！？；])\s*|(?<=[.!?;])\s+|\n+`（中文标点后可零空白）后，
+25 项新测试里"相关句保留"用例才真正通过。这类 bug 只看"压缩 stage 是否出现"发现不了，
+必须断言"目标句确实留在结果里"。
+
+**验证**：完整 pytest **431 passed / 1 skipped**（§6.18 当时 406，本轮 +25）。
+新增测试 `tests/test_cookbooks_features.py` 覆盖四项机制 + stub / 失败回退 + 限轮 + 引用原文不变。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）
