@@ -552,6 +552,42 @@ Agentic 解析与 stub/真实调用分支；`git diff --check` 通过；一键�
 
 ---
 
+## 6.18 借鉴 RAGatouille：轻量 MaxSim、难负例与索引自描述（第 34 轮 · 2026-12-12）
+
+**Prompt**
+> 用 https://github.com/AnswerDotAI/RAGatouille.git 借鉴。用户全选三项：轻量 MaxSim
+> 近似重排、难负例挖掘、索引配置自描述；验证后本地提交。
+
+**为什么不全搬**：RAGatouille 的本体是 ColBERT 逐 token 上下文向量 + 压缩索引，
+官方明确不支持 Windows（仅 WSL2），还要拉 ColBERT 模型和索引依赖。交赛机是 Windows，
+而且现有 Qdrant + BM25 链路已够用。这里借的是**机制形状与工程习惯**，不是权重和索引。
+
+**产出决策**
+
+1. **轻量 MaxSim 近似重排**（`pipelines/maxsim.py`，`maxsim-lex-v1`）：
+   查询词去重后，对每个词取其与文档词的最大相似度再求均值；词面精确命中记 1，
+   ASCII 长词用字符 3-gram 交集/较小集合数近似。分数在精排后与归一化 `rerank_score`
+   按权重 0.15 融合，**只改最终排序**：`rerank_score` 原值不变，置信门控口径不受影响。
+   实测相关文档 0.85、无关文档 0.00；纯规则、无模型、权重 0 可关。文档和代码都明确
+   标注"近似，不是 ColBERT"，避免评委误认为接了真实后期交互模型。
+2. **难负例挖掘**（`scripts/mine_hard_negatives.py`）：
+   借鉴 `RAGTrainer.prepare_training_data()` 的 hard negative 思路，对 20 题评测集和
+   近期差评各跑一次检索，按期望定位器（论文 / 元素类型 / 页码 / 关键词）判定正例，
+   取排在正例之前却不合格的块；找不到正例则取头部候选并标注 `no_positive_found`。
+   输出 `data/hard_negatives.jsonl`（gitignore），每行附 P01–P12 归因与最小修复建议。
+3. **索引配置自描述**（`pipelines/index_manifest.py` + `vector_repo`）：
+   在 embedding identity 的同一个 Qdrant 元数据点上加版本化检索配置快照，
+   `cli info` 与 `check_qdrant.py` 输出 `ok / drift / missing / version_mismatch`。
+   配置漂移只告警**不删数据**；embedding 身份变化才重建集合。实测把
+   `MAXSIM_BLEND_WEIGHT` 改成 0.5 后能精确报出漂移字段。
+
+**验证**：完整 pytest **406 passed / 1 skipped**（§6.17 当时 392，本轮 +14）；
+`cli info` 显示 `index_config ok`，`check_qdrant.py` 显示 `green / index_config ok`；
+真实 `mine_hard_negatives.py --top-k 10` 考察 21 题、挖出 61 条难负例（P09 34 / P12 17 / P07 10）。
+答案 Prompt 仍是 v1.3，新增的 `maxsim-lex-v1` 是纯规则打分不是 Prompt。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

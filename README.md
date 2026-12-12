@@ -60,6 +60,9 @@
 37. **引用逐字校验**：答案的每条 Citation 其 snippet 必须命中证据原文，否则丢弃并写入 `citation_check` 报告与检索轨迹，防止失效引用冒充出处
 38. **数字收据自检**：`docs/NUMBER_RECEIPTS.json` 登记关键数字的 cmd / file / calc 凭据，`check_numbers.py` 重跑或校验，自动发现「文档写旧数字、代码已变」的不一致
 39. **Bad Case 失败归因门诊**：点踩记录按 P01–P12 模式自动归类并给出最小结构性修复，规则结论确定可复现，可选 LLM 精修失败时回退
+40. **轻量 MaxSim 近似重排**（借鉴 ColBERT late interaction 的机制形状）：精排后对每个查询词取与文档词的最大相似度再融合排序，专补 `mIoU` / `Swin-B` / `Fig.3` 这类精确术语；纯词面规则无模型，**不是 ColBERT**，不改 `rerank_score` 与门控口径
+41. **检索难负例挖掘**（借鉴 RAGatouille hard negative mining）：从 20 题评测集与 Bad Case 找出「排名比正例还高却不满足定位器」的块，导出 JSONL 并附 P01–P12 归因，形成「评测 → 难例 → 归因」闭环
+42. **索引配置自描述**（借鉴 `from_index`）：embedding identity 旁附带版本化检索配置快照，加载时对比漂移只告警不删数据；`cli info` 与 `check_qdrant.py` 均可查看
 
 ---
 
@@ -122,6 +125,9 @@
   ├─ 6. 证据组装：文本块 + 父块上下文 + 表格 HTML + 公式 LaTeX + 符号释义
   │        └─ 若证据是插图 → 加载原图送 Qwen2.5-VL 做视觉解读
   │        └─ token 预算控制（EVIDENCE_TOKEN_BUDGET）：超长证据先压缩摘要后丢弃，并显式告知模型
+  │
+  ├─ 5.4 轻量 MaxSim 近似重排（maxsim-lex-v1）：逐查询词取与文档词的最大相似度，
+  │       与精排分归一化融合；只改最终顺序，rerank_score 与置信门控口径不变
   │
   ├─ 6.5 Agentic 充分性门禁（agentic-v1）：证据不足时改写查询二次检索并合并
   │
@@ -337,6 +343,9 @@ FEEDBACK_SIGNAL_WINDOW_DAYS=30
 FEEDBACK_SIGNAL_MIN_SUPPORT=2
 FEEDBACK_SIGNAL_MAX_TERMS=3
 MAX_VLM_FIGURES_PER_ANSWER=5
+# 轻量 MaxSim 近似重排（非 ColBERT，权重 0 关闭）
+MAXSIM_RERANK_ENABLED=true
+MAXSIM_BLEND_WEIGHT=0.15
 
 # ---- Agentic 证据门禁 ----
 AGENTIC_SUFFICIENCY_ENABLED=true
@@ -651,10 +660,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，392 个用例）
+### 8.1 单元测试（pytest，406 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 392 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 406 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -749,7 +758,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 392 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 406 个（pytest；另有 1 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
@@ -798,19 +807,35 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 当前结论与逐项状态见 `docs/SUBMISSION_READINESS.md`（每次 `--write` 覆盖刷新，生成时间戳可核对是否过期）。
 其中 **`remote`（仓库公开性）与 `video_link`（公开视频地址）属于平台侧操作**，脚本只如实报 BLOCKED，不会伪造通过——这两项必须在提交系统里由作者补齐。
 
-### 9.4 质量护栏：数字收据与失败归因
+### 9.4 质量护栏：数字收据、失败归因与难负例
 
-借鉴 `Shubhamsaboo/awesome-llm-apps` 的 Notary 与 RAG Failure Clinic，补了两个**离线可跑**工具：
+借鉴 `Shubhamsaboo/awesome-llm-apps` 的 Notary / RAG Failure Clinic，以及
+`AnswerDotAI/RAGatouille` 的 hard negative mining，补了三个**离线可跑**工具：
 
 ```bash
-.venv/Scripts/python.exe backend/scripts/check_numbers.py             # 重跑凭据命令并核对文档数字
-.venv/Scripts/python.exe backend/scripts/check_numbers.py --no-run    # 只核文件，不重跑命令
-cd backend && ../.venv/Scripts/python.exe -m app.cli diagnose          # Bad Case → P01–P12 归因
-cd backend && ../.venv/Scripts/python.exe -m app.cli diagnose --llm    # 模型可用时精修归因
+.venv/Scripts/python.exe backend/scripts/check_numbers.py              # 重跑凭据命令并核对文档数字
+.venv/Scripts/python.exe backend/scripts/check_numbers.py --no-run     # 只核文件，不重跑命令
+cd backend && ../.venv/Scripts/python.exe -m app.cli diagnose           # Bad Case → P01–P12 归因
+cd backend && ../.venv/Scripts/python.exe -m app.cli diagnose --llm     # 模型可用时精修归因
+.venv/Scripts/python.exe backend/scripts/mine_hard_negatives.py        # 评测题 + 差评 → 难负例 JSONL
 ```
 
-- **数字收据**：`docs/NUMBER_RECEIPTS.json` 登记关键数字的正则声明与凭据。凭据支持 `cmd`（重跑 pytest / Qdrant / 就绪检查，核对退出码与输出片段）、`file`（引用文字必须仍在原文件中，文件一改就过期）、`calc`（受限 AST 重算，禁止任意代码）。曾真实抓出「报告写 301 项单测、实际 392 项」这类陈旧数字。退出码 `0`=全部有据，`1`=存在 BLOCKED，`2`=清单不可读。
+- **数字收据**：`docs/NUMBER_RECEIPTS.json` 登记关键数字的正则声明与凭据。凭据支持 `cmd`（重跑 pytest / Qdrant / 就绪检查，核对退出码与输出片段）、`file`（引用文字必须仍在原文件中，文件一改就过期）、`calc`（受限 AST 重算，禁止任意代码）。曾真实抓出「报告写 301 项单测、代码里早已不是这个数」这类陈旧数字。退出码 `0`=全部有据，`1`=存在 BLOCKED，`2`=清单不可读。
 - **失败归因**：把点踩反馈按用户错误类型 + 关键词归入 P01–P12 模式，给出针对 Literag 模块的最小结构性修复，输出 `data/failure_diagnosis.json`（被 `.gitignore` 排除，不上传用户反馈原文）。规则结论确定可复现；`--llm` 只在模型可用时精修，输出非法或调用失败一律回退规则结论，不伪造 AI 判断。
+- **难负例挖掘**：对评测题和近期差评各跑一次检索，挑出「排在正例之前却不满足期望定位器」的块（没有正例时取头部候选），导出 `data/hard_negatives.jsonl`，每行带 `clinic_pattern` / `clinic_fix`，可直接接失败归因复盘。输出目录同样被 gitignore。
+
+### 9.5 索引配置自描述
+
+`cli info` 与 `check_qdrant.py` 都会显示 `index_config` 状态。检索参数快照（topK、RRF、门控、MMR 之外的自适应/反馈/MaxSim 等）随索引存在 Qdrant 元数据点里：
+
+```
+index_config   ok                  # 与当前配置一致
+index_config   drift（漂移字段：RERANK_TOP_K, MAXSIM_BLEND_WEIGHT）
+index_config   missing             # 旧索引尚未写入快照，重新构建容器即补写
+index_config   version_mismatch    # 快照版本升级，需人工核对
+```
+
+配置漂移**只告警不删数据**；只有 embedding 身份（provider:model:dim）变化才会重建集合——两者语义不同，不能混为一谈。
 
 ---
 
