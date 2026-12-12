@@ -797,6 +797,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] 源码仓库（backend + frontend），Git 提交规范化（见 `docs/GIT_CONVENTIONS.md`）
 - [x] `docs/PROMPT_LOG.md` —— Prompt 演进日志（含失败尝试与修法）
 - [x] `docs/申报文档.md` —— 选题理由 / 创新点 / 技术路线
+- [x] `docs/images/` —— 申报文档用的系统架构图、RAG 链路图、评测效果图与 4 张真实界面截图；来源与再生成方法见 `docs/images/README.md`，渲染脚本在 `tools/`
 - [x] `docs/DEMO_SCRIPT.md` —— 演示视频脚本
 - [x] `docs/EVAL_REPORT.md` —— 评测报告（20 题 / Naive vs 改进版 / 评测驱动改进记录 / 新增指标口径）
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）

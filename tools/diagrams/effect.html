@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --ink:#0f172a; --ink2:#475569; --ink3:#94a3b8;
+    --line:#e5e9f2; --bg:#f7f8fc;
+    --base:#cbd5e1; --base2:#94a3b8;
+    --ours:#4f46e5; --up:#059669;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);font-family:"Microsoft YaHei","Segoe UI",system-ui,sans-serif;color:var(--ink)}
+  .page{width:1560px;padding:30px 34px 26px}
+  h1{font-size:24px;margin:0 0 5px}
+  .sub{font-size:13px;color:var(--ink3);margin-bottom:17px}
+  .sub b{color:var(--ink2);font-weight:600}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+  .top{display:flex;gap:16px;align-items:stretch}
+  .left{flex:0 0 400px;padding:15px 18px}
+  .right{flex:1;min-width:0;padding:15px 18px}
+  .ttl{font-size:13.5px;font-weight:700;margin-bottom:2px}
+  .note{font-size:11.5px;color:var(--ink3);margin-bottom:13px;line-height:1.5}
+  .legend{display:flex;gap:14px;font-size:11px;color:var(--ink2);margin-bottom:12px}
+  .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+  .row{margin-bottom:13px}
+  .row .name{font-size:12px;color:var(--ink2);display:flex;justify-content:space-between;margin-bottom:4px}
+  .row .name b{color:var(--ink)}
+  .track{height:13px;background:#f1f5f9;border-radius:7px;overflow:hidden;margin-bottom:3px}
+  .fill{display:block;height:100%;border-radius:7px}
+  .b1{background:var(--base2)}
+  .b2{background:var(--ours)}
+  .val{font-size:11px;color:var(--ink3);font-family:Consolas,monospace}
+  .up{font-size:11px;color:var(--up);font-weight:700;margin-left:6px}
+  .tiles{display:flex;gap:8px;margin-top:12px}
+  .tile{flex:1;border:1px solid #eef1f7;background:#fbfcfe;border-radius:9px;padding:8px 9px}
+  .tile .k{font-size:10.5px;color:var(--ink3)}
+  .tile .v{font-size:17px;font-weight:800;color:#312e81;margin-top:2px}
+  .tile .s{font-size:10px;color:var(--ink3);margin-top:1px}
+
+  .grid4{display:flex;gap:12px;margin-top:12px}
+  .q{flex:1;border:1px solid #eef1f7;border-radius:10px;padding:9px 11px;background:#fbfcfe}
+  .q .h{font-size:12px;font-weight:600;margin-bottom:7px;display:flex;justify-content:space-between}
+  .q .h span{font-size:10.5px;color:var(--ink3);font-weight:400}
+  .mini{height:9px;background:#eef2f7;border-radius:5px;overflow:hidden;margin-bottom:4px}
+  .mini .f{display:block;height:100%;border-radius:5px}
+
+  .bugs{display:flex;gap:12px;margin-top:14px}
+  .bug{flex:1;padding:12px 14px;border-left:3px solid #f59e0b;background:#fff}
+  .bug h4{margin:0 0 4px;font-size:12.5px}
+  .bug .p{font-size:11.5px;color:var(--ink2);line-height:1.6}
+  .bug .f{font-size:11.5px;color:#047857;margin-top:5px}
+  .bug.b2{border-left-color:#6366f1}
+  .bug.b3{border-left-color:#0891b2}
+  .foot{margin-top:11px;font-size:11px;color:#94a3b8;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>评测效果：Naive RAG 基线 vs 改进版</h1>
+  <div class="sub">同一套 20 题评测集、同一份语料、同一 k=6 检索深度 ｜ 数字来自 <b>docs/EVAL_REPORT.md</b> 的实际跑分（未重跑、未补造）</div>
+
+  <div class="top">
+    <div class="card left">
+      <div class="ttl">总体检索质量</div>
+      <div class="note">两项指标都取自同一批 20 题，k=6</div>
+      <div class="legend"><span><i style="background:var(--base2)"></i>Naive RAG</span><span><i style="background:var(--ours)"></i>改进版</span></div>
+
+      <div class="row">
+        <div class="name"><span><b>Recall@6</b> 命中率</span><span class="val">0.775 → 1.000<span class="up">+29.0%</span></span></div>
+        <div class="track"><span class="fill b1" style="width:77.5%"></span></div>
+        <div class="track"><span class="fill b2" style="width:100%"></span></div>
+      </div>
+
+      <div class="row">
+        <div class="name"><span><b>nDCG@6</b> 排序质量</span><span class="val">0.638 → 0.888<span class="up">+39.3%</span></span></div>
+        <div class="track"><span class="fill b1" style="width:63.8%"></span></div>
+        <div class="track"><span class="fill b2" style="width:88.8%"></span></div>
+      </div>
+
+      <div class="tiles">
+        <div class="tile"><div class="k">Faithfulness</div><div class="v">0.766</div><div class="s">句子级支撑率</div></div>
+        <div class="tile"><div class="k">引用准确率</div><div class="v">1.000</div><div class="s">引用逐字校验后</div></div>
+        <div class="tile"><div class="k">数值保真率</div><div class="v">0.887</div><div class="s">数值必须出现在证据</div></div>
+      </div>
+    </div>
+
+    <div class="card right">
+      <div class="ttl">分题型召回：改进集中在原来最差的题型上</div>
+      <div class="note">普通问答本来就满分，改进版没有动它——提升全部来自图表、公式、跨论文这三类长尾</div>
+      <div class="grid4">
+        <div class="q">
+          <div class="h">普通问答<span>5 题</span></div>
+          <div class="mini"><span class="f b1" style="width:100%"></span></div>
+          <div class="mini"><span class="f b2" style="width:100%"></span></div>
+          <div class="val">1.000 → 1.000</div>
+        </div>
+        <div class="q">
+          <div class="h">图表问答<span>5 题</span></div>
+          <div class="mini"><span class="f b1" style="width:80%"></span></div>
+          <div class="mini"><span class="f b2" style="width:100%"></span></div>
+          <div class="val">0.800 → 1.000<span class="up">+25%</span></div>
+        </div>
+        <div class="q">
+          <div class="h">公式问答<span>5 题</span></div>
+          <div class="mini"><span class="f b1" style="width:80%"></span></div>
+          <div class="mini"><span class="f b2" style="width:100%"></span></div>
+          <div class="val">0.800 → 1.000<span class="up">+25%</span></div>
+        </div>
+        <div class="q">
+          <div class="h">跨论文对比<span>5 题</span></div>
+          <div class="mini"><span class="f b1" style="width:50%"></span></div>
+          <div class="mini"><span class="f b2" style="width:100%"></span></div>
+          <div class="val">0.500 → 1.000<span class="up">+100%</span></div>
+        </div>
+      </div>
+
+      <div style="margin-top:14px">
+        <div class="ttl">这 0.225 的差距不是调参调出来的，是三个被评测抓到的真实缺陷</div>
+        <div class="note" style="margin-bottom:0">按「评测失败 → 定位 → 修复 → 复跑」的顺序，每条都能追到一次 commit 与一条回归测试</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bugs">
+    <div class="card bug">
+      <h4>缺陷 ① 公式块检索不可达</h4>
+      <div class="p">公式块的索引文本是 LaTeX 原文（`L = L_ce + λL_dice`），用户问「损失函数是什么」时词面完全对不上，稠密向量也没有把符号与中文概念拉近。</div>
+      <div class="f">→ 符号词典把希腊字母翻成可检索词 ｜ 该题型 Recall 0.800 → 1.000，M1 / X3 从 0.00 直接到 1.00</div>
+    </div>
+    <div class="card bug b2">
+      <h4>缺陷 ② 多篇论文霸榜</h4>
+      <div class="p">跨论文题里同一篇论文的近似重复块占满前 6 名，另一篇论文的证据根本挤不进来，答案只讲一半。</div>
+      <div class="f">→ 按论文轮询交织 + MMR 去重（λ=0.72）｜ X1 从 0.50 → 1.00</div>
+    </div>
+    <div class="card bug b3">
+      <h4>缺陷 ③ 中英查询鸿沟</h4>
+      <div class="p">中文提问打英文语料，只用中文向量召回时命中率低；扩展词一旦退化，整个链路一起哑。</div>
+      <div class="f">→ 中英双语扩展 + 锚点同义词注入，扩展失败自动回退原问题 ｜ 跨论文题型 0.500 → 1.000</div>
+    </div>
+  </div>
+
+  <div class="foot">
+    口径提醒：生成侧指标（Faithfulness / 数值保真率）在未配置 API Key 时是「证据组装的上限」，不是模型生成的分数；检索指标（Recall / nDCG）两种模式下都真实有效。<br>
+    改进版新增的 Precision@k / MRR@k / Hit@k / Answer Relevancy 已写入脚本与单测，但当前验收机未重跑，故图中不出现——留空不等于 0。
+  </div>
+</div>
+</body>
+</html>

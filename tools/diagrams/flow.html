@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --ink:#0f172a; --ink2:#475569; --ink3:#94a3b8;
+    --line:#e2e8f0; --bg:#f7f8fc;
+    --off:#0f766e; --offbg:#f0fdfa; --offln:#99f6e4;
+    --on:#4f46e5; --onbg:#eef2ff; --onln:#c7d2fe;
+    --hot:#b91c1c; --hotbg:#fef2f2;
+    --ok:#047857; --okbg:#ecfdf5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);font-family:"Microsoft YaHei","Segoe UI",system-ui,sans-serif;color:var(--ink)}
+  .page{width:1560px;padding:30px 34px 26px}
+  h1{font-size:24px;margin:0 0 5px}
+  .sub{font-size:13px;color:var(--ink3);margin-bottom:18px}
+  .cols{display:flex;gap:16px;align-items:flex-start}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+
+  /* 左：离线泳道 */
+  .off{width:322px;flex:0 0 322px;padding:13px 14px 6px}
+  .lane-h{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+  .lane-h .k{font-size:10.5px;letter-spacing:1px;color:var(--ink3)}
+  .lane-h .t{font-size:15px;font-weight:800;color:var(--off)}
+  .lane-note{font-size:11.5px;color:var(--ink3);margin:0 0 11px;line-height:1.5}
+  .step{position:relative;padding:6px 9px 6px 26px;margin-bottom:7px;border-radius:8px;background:var(--offbg);border:1px solid var(--offln);font-size:12.5px;color:#0f4c47;line-height:1.4}
+  .step .no{position:absolute;left:7px;top:6px;font-size:10px;color:#14b8a6;font-weight:700}
+  .step b{color:#0f172a;font-weight:600}
+  .vsep{position:relative;height:10px}
+  .vsep:before{content:"";position:absolute;left:16px;top:0;width:1px;height:10px;background:#cbd5e1}
+  .tail{font-size:11px;color:var(--ink3);padding:2px 0 8px 4px}
+
+  /* 右：在线泳道 */
+  .on{flex:1;min-width:0;padding:13px 16px 8px}
+  .on .lane-h .t{color:var(--on)}
+  .grp{margin-bottom:11px;border:1px dashed #e6e9f5;border-radius:11px;padding:9px 11px 11px}
+  .grp-h{display:flex;align-items:baseline;gap:9px;margin-bottom:8px}
+  .grp-h .id{font-size:10.5px;font-weight:800;color:#fff;background:var(--on);border-radius:5px;padding:1.5px 6px}
+  .grp-h .n{font-size:13.5px;font-weight:700}
+  .grp-h .note{font-size:11.5px;color:var(--ink3)}
+  .chain{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+  .node{font-size:11.5px;padding:4.5px 8px;border-radius:7px;background:var(--onbg);border:1px solid var(--onln);color:#312e81;line-height:1.35;white-space:nowrap}
+  .node b{font-weight:700}
+  .node .ver{display:inline-block;margin-left:4px;font-size:9px;color:#6366f1;background:#fff;border:1px solid #e0e7ff;border-radius:4px;padding:0 3px;font-family:Consolas,monospace}
+  .node.dim{background:#f8fafc;border-color:#e9edf3;color:#64748b}
+  .node.hot{background:var(--hotbg);border-color:#fecaca;color:#991b1b}
+  .node.ok{background:var(--okbg);border-color:#a7f3d0;color:#065f46}
+  .ar{color:#c7cbe0;font-size:11px;flex:0 0 auto}
+  .loop{margin-top:7px;font-size:11.5px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:7px;padding:5px 9px;display:flex;gap:7px;align-items:center}
+  .loop .sym{font-weight:800;font-size:13px}
+  .branch{margin-top:7px;display:flex;gap:8px;font-size:11.5px;color:var(--ink2)}
+  .branch .b{flex:1;border-radius:7px;padding:5px 9px;background:#f8fafc;border:1px solid #eef1f7}
+  .branch .b b{color:var(--ink)}
+
+  /* 底部：真实耗时快照 */
+  .snap{margin-top:14px;padding:12px 15px;display:flex;gap:16px;align-items:flex-start}
+  .snap .h{width:190px;flex:0 0 190px}
+  .snap .h .t{font-size:13.5px;font-weight:700}
+  .snap .h .d{font-size:11.5px;color:var(--ink3);line-height:1.55;margin-top:3px}
+  .bars{flex:1;display:flex;flex-direction:column;gap:7px}
+  .bar{display:flex;align-items:center;gap:9px;font-size:11.5px;color:var(--ink2)}
+  .bar .nm{width:132px;flex:0 0 132px;color:var(--ink);font-weight:600}
+  .bar .track{display:block;flex:1;height:9px;background:#f1f5f9;border-radius:6px;overflow:hidden}
+  .bar .fill{display:block;height:100%;border-radius:6px;background:#4f46e5}
+  .bar .ms{width:66px;flex:0 0 66px;text-align:right;font-family:Consolas,monospace;color:#4338ca}
+  .foot{margin-top:11px;font-size:11px;color:#94a3b8}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>RAG 流程链路</h1>
+  <div class="sub">左侧离线入库一次性完成，右侧每次提问实时执行 ｜ 阶段名与顺序取自检索轨迹面板真实上报的 trace，不是示意图</div>
+
+  <div class="cols">
+    <!-- 离线 -->
+    <div class="card off">
+      <div class="lane-h"><span class="k">OFFLINE</span><span class="t">离线入库</span></div>
+      <div class="lane-note">上传即触发，全程无手工操作；按内容 sha256 幂等，重复上传秒级复用</div>
+
+      <div class="step"><span class="no">01</span><b>PDF 上传</b> · 状态机排队 → 解析 → 向量 → 就绪</div>
+      <div class="vsep"></div>
+      <div class="step"><span class="no">02</span><b>版面解析</b> · MinerU / PyMuPDF 双路</div>
+      <div class="vsep"></div>
+      <div class="step"><span class="no">03</span><b>正文 / 图 / 表 / 公式分离</b>，保留页码与章节路径</div>
+      <div class="vsep"></div>
+      <div class="step"><span class="no">04</span><b>图 → VLM 结构化图注</b>；表 → HTML + 摘要；公式 → LaTeX + 符号释义</div>
+      <div class="vsep"></div>
+      <div class="step"><span class="no">05</span><b>交叉引用锚点抽取</b> · Fig / Table / Eq / Sec / § / 附录</div>
+      <div class="vsep"></div>
+      <div class="step"><span class="no">06</span><b>层级化分块</b> · 父子块 + 约 15% 语义 overlap + 章节头</div>
+      <div class="vsep"></div>
+      <div class="step"><span class="no">07</span><b>向量化 → Qdrant</b>（1024 维）同时建 <b>BM25</b> 稀疏索引</div>
+      <div class="vsep"></div>
+      <div class="step"><span class="no">08</span><b>集合身份落盘</b> · meta 点写 embedding 身份 + 检索配置快照</div>
+      <div class="tail">↓ 索引就绪后，转入右侧在线链路</div>
+    </div>
+
+    <!-- 在线 -->
+    <div class="card on">
+      <div class="lane-h"><span class="k">ONLINE</span><span class="t">在线检索 + 生成</span></div>
+      <div class="lane-note">每问一次走一遍；每一档都可以单独关闭，关掉后链路不中断</div>
+
+      <div class="grp">
+        <div class="grp-h"><span class="id">A</span><span class="n">路由与改写</span><span class="note">决定「要不要检索、用多深、怎么问」</span></div>
+        <div class="chain">
+          <div class="node"><b>意图分析</b></div><span class="ar">›</span>
+          <div class="node dim"><b>免检索判断</b><span class="ver">no-retrieve-v1</span></div><span class="ar">›</span>
+          <div class="node"><b>难度档位</b> QUICK / THINKING</div><span class="ar">›</span>
+          <div class="node"><b>多轮指代改写</b></div><span class="ar">›</span>
+          <div class="node"><b>双语扩展</b> + 锚点同义词</div><span class="ar">›</span>
+          <div class="node"><b>HyDE 假设文档</b><span class="ver">hyde-v1</span></div>
+        </div>
+        <div class="branch">
+          <div class="b"><b>短路出口</b>：问候/致谢/能力询问 → 直接确定性回复，跳过下面全部阶段（与「查了没证据才拒答」严格区分）</div>
+          <div class="b"><b>QUICK 档</b>：简单题跳过 CrossEncoder，直接用 RRF 融合序，省一次模型调用</div>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="grp-h"><span class="id">B</span><span class="n">双路召回与排序</span><span class="note">精确串靠稀疏、语义相近靠稠密，两路名次融合</span></div>
+        <div class="chain">
+          <div class="node dim"><b>L0 摘要前置路由</b><span class="ver">l0-abstract-v1</span></div><span class="ar">›</span>
+          <div class="node"><b>稠密召回</b> BGE-M3</div><span class="ar">+</span>
+          <div class="node"><b>BM25 稀疏</b> 中文 uni+bigram</div><span class="ar">›</span>
+          <div class="node"><b>RRF 融合</b></div><span class="ar">›</span>
+          <div class="node"><b>MMR 多样性</b> λ=0.72</div>
+        </div>
+        <div class="chain" style="margin-top:6px">
+          <div class="node" style="background:#fff;color:#6366f1">▸ 接上</div>
+          <div class="node"><b>MaxSim 近似重排</b> 精确术语</div><span class="ar">›</span>
+          <div class="node"><b>CrossEncoder 精排</b></div><span class="ar">›</span>
+          <div class="node hot"><b>置信门控</b> 最高分 × 门控比</div>
+        </div>
+        <div class="loop"><span class="sym">↺</span>门控后证据过少或最高分偏低 → 按 2× 深度补召回一轮，只在证据数或最高分确有增益时采用，增益写进轨迹</div>
+      </div>
+
+      <div class="grp">
+        <div class="grp-h"><span class="id">C</span><span class="n">证据组织</span><span class="note">送去生成之前，把证据裁成「够用且不超预算」的样子</span></div>
+        <div class="chain">
+          <div class="node"><b>锚点联动抬升</b> 引用句 + caption + 原图</div><span class="ar">›</span>
+          <div class="node"><b>逐条证据分级</b><span class="ver">grading-v1</span></div><span class="ar">›</span>
+          <div class="node"><b>Token 预算调度</b></div>
+        </div>
+        <div class="chain" style="margin-top:6px">
+          <div class="node" style="background:#fff;color:#6366f1">▸ 接上</div>
+          <div class="node"><b>句子级压缩</b></div><span class="ar">›</span>
+          <div class="node"><b>冲突检测</b></div><span class="ar">›</span>
+          <div class="node dim"><b>VLM 读图</b> 按问题动态选图</div>
+        </div>
+        <div class="branch">
+          <div class="b"><b>分级只剔除无关</b>：relevant / ambiguous / irrelevant，ambiguous 保留但降权；分级失败一律保留原证据</div>
+        </div>
+      </div>
+
+      <div class="grp" style="margin-bottom:4px">
+        <div class="grp-h"><span class="id">D</span><span class="n">生成与后校验</span><span class="note">先约束输出结构，再逐层验证「说的是不是证据里的话」</span></div>
+        <div class="chain">
+          <div class="node"><b>强制引用 Prompt</b> 结论/细节/推断/证据不足</div><span class="ar">›</span>
+          <div class="node"><b>生成</b> SSE 逐字</div><span class="ar">›</span>
+          <div class="node ok"><b>引用逐字校验</b></div><span class="ar">›</span>
+          <div class="node ok"><b>忠实度自检</b><span class="ver">faithfulness-v1</span></div>
+        </div>
+        <div class="chain" style="margin-top:6px">
+          <div class="node" style="background:#fff;color:#6366f1">▸ 客户端收到的 done 帧里还带</div>
+          <div class="node ok"><b>Claim 逐句核查</b><span class="ver">claim-lex-v1</span></div><span class="ar">›</span>
+          <div class="node ok"><b>结构化答案 / 拒答</b><span class="ver">typed-answer-v1</span></div>
+        </div>
+        <div class="loop" style="background:#f5f3ff;border-color:#ddd6fe;color:#5b21b6"><span class="sym">↺</span>答案不充分 → 输出结构化缺失要点，带反馈二次检索并重生成一次（严格限 1 轮，避免用户看到两段答案）</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card snap">
+    <div class="h">
+      <div class="t">一次真实调用的耗时快照</div>
+      <div class="d">取自 /chat 轨迹面板，同一问「Figure 3 说明了什么结论？」<br>23 个阶段逐一上报，总耗时 12,367 ms</div>
+    </div>
+    <div class="bars">
+      <div class="bar"><span class="nm">总耗时（参照 100%）</span><span class="track"><span class="fill" style="width:100%;background:#c7d2fe"></span></span><span class="ms">12,367 ms</span></div>
+      <div class="bar"><span class="nm">稠密召回</span><span class="track"><span class="fill" style="width:33.6%"></span></span><span class="ms">4,154 ms</span></div>
+      <div class="bar"><span class="nm">补召回（自适应）</span><span class="track"><span class="fill" style="width:33.2%"></span></span><span class="ms">4,101 ms</span></div>
+      <div class="bar"><span class="nm">CrossEncoder 精排</span><span class="track"><span class="fill" style="width:33.2%"></span></span><span class="ms">4,105 ms</span></div>
+      <div class="bar"><span class="nm">后校验四件套</span><span class="track"><span class="fill" style="width:2.5%;background:#a5b4fc"></span></span><span class="ms">10 ms</span></div>
+    </div>
+  </div>
+
+  <div class="foot">图上每个 revision 标签都对应 backend/app/pipelines/ 里的一个版本常量，测试锁定常量与文档一致；降级环境下阶段照样上报，只是得分退化。</div>
+</div>
+</body>
+</html>

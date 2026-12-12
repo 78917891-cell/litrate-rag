@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --ink:#111827; --ink2:#4b5563; --ink3:#6b7280;
+    --line:#e5e7eb; --bg:#f6f7fb;
+    --brand:#4f46e5; --brand2:#6366f1; --brandbg:#eef2ff;
+    --ok:#059669; --okbg:#ecfdf5;
+    --warn:#b45309; --warnbg:#fffbeb;
+    --cyan:#0891b2; --cyanbg:#ecfeff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);font-family:"Microsoft YaHei","Segoe UI",system-ui,sans-serif;color:var(--ink);}
+  .page{width:1520px;padding:34px 38px 30px;}
+  h1{font-size:26px;margin:0 0 4px;letter-spacing:.5px}
+  .sub{color:var(--ink3);font-size:13.5px;margin-bottom:20px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+  .layer{display:flex;gap:0;margin-bottom:11px;align-items:stretch}
+  .tag{width:112px;flex:0 0 112px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding-left:2px}
+  .tag .n{font-size:11px;color:#9ca3af;letter-spacing:.8px}
+  .tag .t{font-size:14px;font-weight:700;line-height:1.35}
+  .tag .d{font-size:11px;color:var(--ink3);margin-top:3px;line-height:1.45}
+  .body{flex:1;padding:12px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+  .chip{font-size:12.5px;padding:5px 9px;border-radius:7px;background:#f9fafb;border:1px solid #eef0f4;color:var(--ink2);white-space:nowrap}
+  .chip b{color:var(--ink);font-weight:600}
+  .chip.mono{font-family:Consolas,Menlo,monospace;font-size:11.5px}
+  .chip.brand{background:var(--brandbg);border-color:#dfe3ff;color:#3730a3}
+  .chip.ok{background:var(--okbg);border-color:#d1fae5;color:#065f46}
+  .chip.warn{background:var(--warnbg);border-color:#fde68a;color:var(--warn)}
+  .chip.cyan{background:var(--cyanbg);border-color:#cffafe;color:#155e75}
+  .hdr{display:flex;align-items:baseline;gap:10px;padding:11px 14px 0}
+  .hdr .ttl{font-size:14.5px;font-weight:700}
+  .hdr .meta{font-size:11.5px;color:var(--ink3)}
+  .arrow{display:flex;justify-content:center;align-items:center;height:13px;color:#c7cad1;font-size:12px;letter-spacing:6px}
+  .side{display:flex;gap:11px;margin-top:12px}
+  .matrix{flex:1;padding:12px 14px}
+  .matrix h3,.ext h3{font-size:13px;margin:0 0 8px;color:var(--ink)}
+  .mrow{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink2);margin-bottom:6px}
+  .badge{font-size:11px;padding:2px 7px;border-radius:20px;background:#fee2e2;color:#991b1b;font-weight:600;flex:0 0 auto}
+  .badge.b2{background:#fef3c7;color:#92400e}
+  .badge.b3{background:#e0e7ff;color:#3730a3}
+  .ext{width:290px;flex:0 0 290px;padding:12px 14px}
+  .ext .row{font-size:12px;color:var(--ink2);line-height:1.75}
+  .ext .row b{color:var(--ink)}
+  .dots{display:flex;gap:5px;margin:6px 0 10px}
+  .dot{width:100%;height:3px;border-radius:2px;background:#e5e7eb}
+  .dot.on{background:var(--brand2)}
+  .foot{margin-top:10px;font-size:11px;color:#9ca3af;display:flex;gap:16px}
+  .foot span b{color:#6b7280}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Literag 系统架构</h1>
+  <div class="sub">三层架构 + 纯函数管线圈 + 适配器降级矩阵 ｜ 后端 12 个 route 模块 / 22 个 pipeline / 5 类适配器，前端 9 个页面</div>
+
+  <!-- 使用者 -->
+  <div class="layer">
+    <div class="tag"><div class="n">ACTOR</div><div class="t">使用者</div></div>
+    <div class="body card" style="display:flex;gap:10px;padding:10px 14px">
+      <div class="chip">研究生读顶会论文</div>
+      <div class="chip">组会汇报前横向对比</div>
+      <div class="chip">答辩 / 评委现场演示</div>
+    </div>
+  </div>
+  <div class="arrow">▼ ▼ ▼</div>
+
+  <!-- 前端 -->
+  <div class="layer">
+    <div class="tag"><div class="n">LAYER 1</div><div class="t">前端</div><div class="d">Next.js 14<br>TS + Tailwind</div></div>
+    <div class="card" style="flex:1;padding:11px 14px">
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <div class="chip brand"><b>/</b> 论文库 · 批量上传 · 自动入库进度</div>
+        <div class="chip brand"><b>/papers/[id]</b> 版面还原 · 大纲 · 图表公式分栏</div>
+        <div class="chip brand"><b>/chat</b> 精读对话 · SSE 流式 · 证据面板</div>
+        <div class="chip brand"><b>/compare</b> 横向对比 · 10 维度 · 导出 CSV</div>
+        <div class="chip brand"><b>/projects</b> 研读项目 · 批注</div>
+        <div class="chip brand"><b>/eval</b> 评测报告</div>
+        <div class="chip brand"><b>/prompts</b> Prompt 版本档案</div>
+        <div class="chip brand"><b>/devlog</b> 全链路留痕</div>
+        <div class="chip brand"><b>/feedback</b> Bad Case 复盘</div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+        <div class="chip">逐字渲染流式输出</div>
+        <div class="chip">[E*] 点击直达 PDF 页</div>
+        <div class="chip">检索轨迹：候选阶梯 / 门控阈值 / 阶段耗时</div>
+        <div class="chip">导出 Markdown / PDF / Word / BibTeX</div>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">▼ ▼ ▼</div>
+
+  <!-- API -->
+  <div class="layer">
+    <div class="tag"><div class="n">LAYER 2</div><div class="t">API</div><div class="d">FastAPI<br>类型化错误</div></div>
+    <div class="card" style="flex:1;padding:11px 14px">
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <div class="chip mono">papers</div><div class="chip mono">chat</div><div class="chip mono">sessions</div>
+        <div class="chip mono">compare</div><div class="chip mono">projects</div><div class="chip mono">prompts</div>
+        <div class="chip mono">devlogs</div><div class="chip mono">export</div><div class="chip mono">glossary</div>
+        <div class="chip mono">docs_report</div><div class="chip mono">health</div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
+        <div class="chip">统一错误信封 error.code/message/request_id</div>
+        <div class="chip">请求级结构化日志</div>
+        <div class="chip">CORS 只放行 3000</div>
+        <div class="chip">启动即校验配置</div>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">▼ ▼ ▼</div>
+
+  <!-- 服务 -->
+  <div class="layer">
+    <div class="tag"><div class="n">LAYER 3</div><div class="t">服务编排</div><div class="d">services<br>有状态</div></div>
+    <div class="card" style="flex:1;padding:11px 14px">
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <div class="chip"><b>ingestion</b> 幂等入库 · sha256 去重 · 状态机</div>
+        <div class="chip"><b>retrieval</b> 双路召回 · RRF · 精排 · 门控</div>
+        <div class="chip"><b>generation</b> 证据组装 · 生成 · 后校验</div>
+        <div class="chip"><b>comparison</b> 10 维度对比 · 指标差值</div>
+        <div class="chip"><b>feedback</b> 点踩归因 · 聚合</div>
+        <div class="chip"><b>project</b> 研读项目 · 批注</div>
+        <div class="chip"><b>chat_history</b> 会话持久化</div>
+        <div class="chip"><b>cache</b> 解析结果缓存</div>
+        <div class="chip"><b>devlog</b> 调用留痕</div>
+        <div class="chip"><b>export</b> 多格式导出</div>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">▼ ▼ ▼</div>
+
+  <!-- pipelines -->
+  <div class="layer">
+    <div class="tag"><div class="n">PIPELINES</div><div class="t">纯函数管线</div><div class="d">22 个模块<br>可单测 · 可降级</div></div>
+    <div class="card" style="flex:1;padding:11px 14px">
+      <div style="display:flex;flex-wrap:wrap;gap:7px">
+        <div class="chip mono">query_plan</div><div class="chip mono">no_retrieve</div><div class="chip mono">l0_routing</div>
+        <div class="chip mono">hyde</div><div class="chip mono">maxsim</div><div class="chip mono">chunking</div>
+        <div class="chip mono">lexicon</div><div class="chip mono">evidence_grading</div><div class="chip mono">context_compression</div>
+        <div class="chip mono">conflict</div><div class="chip mono">agentic</div><div class="chip mono">citation_check</div>
+        <div class="chip mono">faithfulness</div><div class="chip mono">claim_check</div><div class="chip mono">typed_answer</div>
+        <div class="chip mono">reflexion</div><div class="chip mono">feedback_signals</div><div class="chip mono">freshness</div>
+        <div class="chip mono">index_manifest</div><div class="chip mono">failure_clinic</div><div class="chip mono">prompts</div>
+      </div>
+      <div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">
+        <div class="chip ok">每个管线带独立版本号，回答里可追溯到是哪个策略生效</div>
+        <div class="chip ok">规则实现优先，stub 环境同样跑通</div>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">▼ ▼ ▼</div>
+
+  <!-- adapters -->
+  <div class="layer">
+    <div class="tag"><div class="n">ADAPTERS</div><div class="t">能力适配</div><div class="d">5 类<br>每类都有降级</div></div>
+    <div class="card" style="flex:1;padding:11px 14px">
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <div class="chip">解析 <b>MinerU</b> → PyMuPDF</div>
+        <div class="chip">向量 <b>BGE-M3</b> → DashScope text-embedding-v3 → Hash</div>
+        <div class="chip">重排 <b>BGE-Reranker-v2</b> → gte-rerank → RRF 直通</div>
+        <div class="chip">生成 <b>Qwen-plus</b> → 证据原文摘录（显式标注）</div>
+        <div class="chip">视觉 <b>Qwen2.5-VL</b> → 跳过图证据</div>
+      </div>
+    </div>
+  </div>
+  <div class="arrow">▼ ▼ ▼</div>
+
+  <!-- 存储 -->
+  <div class="layer" style="margin-bottom:14px">
+    <div class="tag"><div class="n">STORAGE</div><div class="t">存储</div><div class="d">三类<br>职责不混</div></div>
+    <div class="card" style="flex:1;padding:11px 14px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div class="chip"><b>SQLite</b> 论文元数据 / 会话 / 研读项目 / 批注 / 反馈</div>
+        <div class="chip"><b>Qdrant</b> literag_chunks · 1024 维 · meta 点存 embedding 身份 + 检索配置</div>
+        <div class="chip"><b>本地文件</b> data/devlogs 调用日志 · data/cache 解析缓存 · data/qdrant 向量库</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="card matrix">
+      <h3>降级矩阵：能力缺失时链路仍然完整，但会显式标注</h3>
+      <div class="mrow"><span class="badge">无 API Key</span> 证据原文拼装作答，回答上方插入「未配置 LLM_API_KEY，非大模型生成」提示条，不冒充模型输出</div>
+      <div class="mrow"><span class="badge b2">无 GPU / 无模型</span> 向量退化为 1024 维哈希、重排退化为 RRF 直通；检索指标仍然真实有效</div>
+      <div class="mrow"><span class="badge b3">无 Qdrant</span> 退到进程内向量库（memory），只用于单进程演示与测试，不用于并发</div>
+    </div>
+    <div class="card ext">
+      <h3>外部依赖</h3>
+      <div class="row"><b>阿里云百炼 DashScope</b>（OpenAI 兼容协议）</div>
+      <div class="dots"><div class="dot on"></div><div class="dot on"></div><div class="dot on"></div><div class="dot on"></div><div class="dot on"></div></div>
+      <div class="row">qwen-plus ｜ 生成<br>qwen2.5-vl ｜ 读图<br>text-embedding-v3 ｜ 向量</div>
+      <div style="height:9px"></div>
+      <div class="row"><b>Qdrant</b> 1.20.3 原生 Windows 二进制</div>
+      <div class="row" style="color:#6b7280">6333 REST / 6334 gRPC，免 Docker</div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span><b>后端</b> Python 3.11 / FastAPI / pydantic</span>
+    <span><b>测试</b> 486 项 pytest，含管线契约与降级路径</span>
+    <span><b>一键验收</b> backend/scripts/verify.py 4/4</span>
+  </div>
+</div>
+</body>
+</html>
