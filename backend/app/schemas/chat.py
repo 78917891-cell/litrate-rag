@@ -77,6 +77,8 @@ class TraceCandidate(BaseModel):
     sparse_rank: int | None = None
     fused_score: float = 0.0
     rerank_score: float = 0.0
+    maxsim_score: float = 0.0  # 轻量 MaxSim 近似分（非 ColBERT）
+    final_score: float = 0.0  # 融合后排序分
     selected: bool = False
     below_gate: bool = False  # 精排分低于置信门控阈值，被噪声过滤丢弃
     preview: str = ""

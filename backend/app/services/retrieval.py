@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from app.domain.entities import Chunk, Element, ElementType, Hit
 from app.pipelines.feedback_signals import collect_feedback_terms
 from app.pipelines.lexicon import expand_query
+from app.pipelines.maxsim import MAXSIM_VERSION, blend_scores, maxsim_score
 from app.pipelines.query_plan import classify_intent, multi_query_views
 from app.repositories.bm25_repo import tokenize
 from app.services.container import Container
@@ -155,6 +156,35 @@ class RetrievalService:
             hit.rerank_score = score
         return ladder
 
+    def _apply_maxsim(
+        self, ladder: list[Hit], query: str, stages: list[StageInfo]
+    ) -> list[Hit]:
+        """精排后融合轻量 MaxSim 近似分；不改 rerank_score，门控口径保持不变。"""
+        settings = self.c.settings
+        enabled = getattr(settings, "MAXSIM_RERANK_ENABLED", True)
+        weight = float(getattr(settings, "MAXSIM_BLEND_WEIGHT", 0.15))
+        if not enabled or weight <= 0 or not ladder:
+            return ladder
+
+        parent_ids = [h.chunk.parent_chunk_id for h in ladder if h.chunk.parent_chunk_id]
+        parent_map = self.c.papers.get_chunks(parent_ids) if parent_ids else {}
+        docs = [self._doc_of(h, parent_map=parent_map)[:4000] for h in ladder]
+        sims = [maxsim_score(query, doc) for doc in docs]
+        finals = blend_scores([h.rerank_score for h in ladder], sims, weight)
+        for hit, sim, final in zip(ladder, sims, finals):
+            hit.maxsim_score = round(sim, 6)
+            hit.final_score = round(final, 6)
+        ladder = sorted(ladder, key=lambda h: h.final_score, reverse=True)
+        stages.append(StageInfo(
+            name="maxsim_rank",
+            elapsed_ms=0,
+            detail=(
+                f"{MAXSIM_VERSION}: 逐词 MaxSim 近似融合 w={weight:.2f}，"
+                f"最高近似分 {max(sims):.3f}；非 ColBERT，无模型推理"
+            ),
+        ))
+        return ladder
+
     async def _adaptive_recall_round(
         self,
         *,
@@ -165,6 +195,7 @@ class RetrievalService:
         anchor: tuple[str, str] | None,
         vec: list[float],
         reason: str,
+        stages: list[StageInfo],
     ) -> tuple[list[Hit], float, int, StageInfo]:
         """低置信时按更大深度重召回一轮，并复用同一套融合/去冗余/精排逻辑。"""
         depth = max(2, getattr(settings, "ADAPTIVE_RECALL_DEPTH_FACTOR", 2))
@@ -186,6 +217,7 @@ class RetrievalService:
 
         candidates2 = self._build_candidates(fused2, chunk_map2, dense2, sparse2)
         ladder2 = await self._rerank_candidates(candidates2, expanded)
+        ladder2 = self._apply_maxsim(ladder2, expanded, stages)
         gate = settings.EVIDENCE_CONFIDENCE_GATE
         gate_threshold2 = (
             max((h.rerank_score for h in ladder2), default=0.0) * gate if gate > 0 else 0.0
@@ -315,6 +347,10 @@ class RetrievalService:
         candidates = self._build_candidates(fused, chunk_map, dense, sparse)
         ladder = await self._rerank_candidates(candidates, expanded)
 
+        # 5.4) 轻量 MaxSim 近似重排：补一路逐词精确术语信号。
+        # 融合只改最终顺序，rerank_score 原值保留给置信门控，避免改变既有门控口径。
+        ladder = self._apply_maxsim(ladder, expanded, stages)
+
         # 5.5) 置信门控：精排分低于「最高分 × 门控比」的噪声候选直接丢弃（不送 VLM/生成），
         # 降低普通 RAG 因无门控而把无关段落强行拼进答案的风险
         gate = settings.EVIDENCE_CONFIDENCE_GATE
@@ -341,6 +377,7 @@ class RetrievalService:
                 anchor=anchor,
                 vec=vec,
                 reason=reason,
+                stages=stages,
             )
             stages.append(stage)
             increased = len(retry) > len(ladder)

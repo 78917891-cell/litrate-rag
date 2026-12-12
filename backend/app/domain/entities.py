@@ -66,6 +66,9 @@ class Hit:
     sparse_rank: int | None = None
     fused_score: float = 0.0
     rerank_score: float = 0.0
+    # 轻量 MaxSim 近似分与融合后的最终排序分；rerank_score 保持原值供门控使用
+    maxsim_score: float = 0.0
+    final_score: float = 0.0
 
 
 @dataclass

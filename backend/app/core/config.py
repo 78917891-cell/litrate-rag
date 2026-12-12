@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     MAX_VLM_FIGURES: int = 3
     # 回答阶段送 VLM 的图数量上限：按问题相关性动态选图，不再固定取前三张
     MAX_VLM_FIGURES_PER_ANSWER: int = 5
+    # 轻量 MaxSim 近似重排（借鉴 ColBERT late interaction 的机制形状，非 ColBERT）：
+    # 精排后融合一路逐词最大相似度，专补 mIoU / Swin-B / Fig.3 这类精确术语。
+    # 纯规则、无模型；权重 0 关闭。融合只改最终排序，不改 rerank_score 与门控口径。
+    MAXSIM_RERANK_ENABLED: bool = True
+    MAXSIM_BLEND_WEIGHT: float = 0.15
 
     # ---------- 反馈闭环 ----------
     # 差评里的检索词复用：最少 2 条相似差评支持、只看最近 30 天、最多追加 3 个词。
@@ -134,7 +139,7 @@ class Settings(BaseSettings):
             raise ValueError("自适应/反馈配置的数量必须为正整数")
         return v
 
-    @field_validator("EVIDENCE_CONFIDENCE_GATE", "ADAPTIVE_RECALL_SCORE_THRESHOLD")
+    @field_validator("EVIDENCE_CONFIDENCE_GATE", "ADAPTIVE_RECALL_SCORE_THRESHOLD", "MAXSIM_BLEND_WEIGHT")
     @classmethod
     def _check_ratio(cls, v: float) -> float:
         if not 0.0 <= v <= 1.0:

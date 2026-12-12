@@ -273,6 +273,8 @@ class GenerationService:
                     sparse_rank=hit.sparse_rank,
                     fused_score=round(hit.fused_score, 6),
                     rerank_score=round(hit.rerank_score, 6),
+                    maxsim_score=round(getattr(hit, "maxsim_score", 0.0), 6),
+                    final_score=round(getattr(hit, "final_score", 0.0), 6),
                     selected=selected,
                     below_gate=gate > 0 and hit.rerank_score < gate,
                     preview=hit.chunk.text[:120],
