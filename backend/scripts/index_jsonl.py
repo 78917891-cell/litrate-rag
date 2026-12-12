@@ -132,6 +132,8 @@ def do_import(args) -> int:
         client.upsert(col, points=batch)
         total += len(batch)
 
+    # local 模式下必须显式关闭，否则写入可能未刷盘，下一个进程打开会看不到集合
+    client.close()
     print(f"OK import points={total} collection={col}")
     return 0
 
