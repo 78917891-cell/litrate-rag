@@ -82,7 +82,7 @@
 | 后端 | Python FastAPI（按功能组织 + 三层架构） | — | — |
 | PDF 解析 | MinerU（`magic-pdf`） | PyMuPDF | — |
 | Embedding | 本地 BGE-M3（GPU） | DashScope `text-embedding-v3` | 哈希向量（仅跑通链路） |
-| 向量库 | Qdrant（本地文件模式，无需 Docker） | 内存向量库 | — |
+| 向量库 | Qdrant（server 模式，Windows 原生二进制；local 可回退） | 内存向量库 | — |
 | 稀疏检索 | 自研 BM25（中文 unigram+bigram 分词） | — | — |
 | Reranker | BGE-Reranker-v2-m3 | DashScope `gte-rerank` | RRF 直通 |
 | 生成 / 视觉 | Qwen-plus / Qwen2.5-VL（OpenAI 兼容协议） | — | 证据原文摘录（明确标注非模型生成） |
@@ -224,8 +224,8 @@ python main.py --list-routes                                # ⑤ 列出全部�
 python main.py --port 8000                                  #    启动服务
 ```
 
-> ⚠ 跑 ②③④ 前请先停掉正在运行的 uvicorn：Qdrant 本地文件模式不支持多进程，
-> 端口被占时会静默降级成内存库。入口脚本会显式告警（不会悄悄给假结果）。
+> ⚠ 跑 ②③④ 前请留意当前向量库模式：`server` 模式下 uvicorn 与 CLI 可并发执行；
+> 若切回 `local`，它是单进程独占锁，第二个进程会静默降级成内存库。入口脚本会显式告警（不会悄悄给假结果）。
 
 ---
 
@@ -250,7 +250,7 @@ python main.py --port 8000                                  #    启动服务
 | Node.js | 20.x LTS（本机检出 22.22.2） | `node --version`；npm 随 Node 安装 |
 | 后端依赖 | `backend/requirements.txt`（9 个核心包） | 见 5.5.2；无 GPU 时跳过全部可选包 |
 | 前端依赖 | Next 14.2.35 / React 18.3.1（锁定版本） | 见 5.5.2，`npm install` 按 lock 文件安装 |
-| Qdrant | `qdrant-client` 本地文件模式（`QDRANT_MODE=local`） | 数据落 `data/`，**免 Docker** |
+| Qdrant | `qdrant-client` + 原生 `qdrant.exe`（`QDRANT_MODE=server`） | 无需 Docker；`local` 模式仍可回退 |
 | Docker（可选） | Docker Engine + Docker Compose | 仅当想用独立 Qdrant（6333/6334）或全栈时使用，见第 6 节 |
 | 磁盘 / 网络 | 约 1 GB；首次装依赖需联网 | 装完后降级链路可完全离线运行 |
 
@@ -329,9 +329,9 @@ VLM_MODEL=qwen2.5-vl-72b-instruct
 REQUEST_TIMEOUT_S=90
 LLM_MAX_RETRIES=4
 
-# ---- 向量库：本地文件模式，免 Docker ----
-QDRANT_MODE=local
-QDRANT_URL=
+# ---- 向量库：server 模式（原生 qdrant.exe），local 可回退 ----
+QDRANT_MODE=server
+QDRANT_URL=http://localhost:6333
 
 # ---- 检索参数 ----
 TOP_K_DENSE=30
@@ -371,7 +371,7 @@ NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000/api/v1
 EOF
 ```
 
-> `LLM_API_KEY=` 留空即降级；`DATA_DIR=` 留空默认仓库根 `data/`；`QDRANT_MODE=local` 免 Docker；
+> `LLM_API_KEY=` 留空即降级；`DATA_DIR=` 留空默认仓库根 `data/`；`QDRANT_MODE=server` 指向本机 Qdrant（改回 `local` 即用本地文件模式）；
 > `CORS_ORIGINS` 只放行 3000（见 5.5.5）。想强制纯离线、连云端超时都不等，把上面三项改成
 > `EMBED_PROVIDER=hash`、`RERANK_PROVIDER=none`、`LLM_PROVIDER=stub`（均为 `backend/app/core/config.py` 的合法取值）。
 > 模板只含占位符，与 `backend/.env.example` 对齐；真实密钥只放本机 `.env`，不要提交。
@@ -452,9 +452,10 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000   # 重启服务
    注意此时 `Settings` 从当前工作目录读 `.env`，需先 `cp backend/.env .env`；
    本指南步骤 1 采用 `cd backend` 后启动，可省略 `--app-dir` 且只需 `backend/.env` 一份。
 
-3. **跑 CLI 入库前先停 uvicorn。**
-   Qdrant 本地文件模式是单进程锁；第二个进程会静默降级成内存库，出现「入库成功但下次查不到」。
-   在 `python ingest.py` / `python -m app.cli ingest` 之前先 `Ctrl+C` 停服务，入库完再重启。
+3. **向量库模式决定能否并行跑 CLI。**
+   `server` 模式下 uvicorn 与 `python -m app.cli ingest` 可同时执行，互不阻塞。
+   若切回 `local`，它是单进程独占锁：第二个进程会静默降级成内存库，出现「入库成功但下次查不到」，
+   此时必须先 `Ctrl+C` 停服务再入库。
    若看到「向量库降级为内存模式」告警，说明已踩坑，按提示停掉其他 Python 服务进程后重试。
 
 4. **旧 `.next` 改名移走，不要删除。**
@@ -568,27 +569,53 @@ npm run dev                     # http://localhost:3000
 
 ### Qdrant 数据库
 
-默认 `QDRANT_MODE=local`（qdrant-client 本地文件模式），数据落在 `data/qdrant/`，
-**不装 Docker 也能完整跑通**。装好 `qdrant-client` 后先做一次真实连接检查：
+支持三种运行模式，由 `QDRANT_MODE` 选择（分流逻辑见 `backend/app/repositories/vector_repo.py:371`）：
+
+| 模式 | 实现 | 适用场景 |
+|---|---|---|
+| `local` | `QdrantClient(path=...)`，数据落 `data/qdrant/` | 单进程、免部署；**独占文件锁**，第二个进程会静默降级成空内存库 |
+| `server`（本机默认） | `QdrantClient(url=...)`，连独立服务 | Web UI、多进程并发、快照 |
+| `memory` | 纯内存，不落盘 | 单元测试专用（`conftest.py` 强制） |
+
+> **克隆仓库后先选一条路**：仓库按 `server` 模式配置，但不装任何服务也能跑通——
+> ① 已有 Qdrant 服务 → 保持 `QDRANT_MODE=server` + `QDRANT_URL`；
+> ② 没有任何服务 → 把 `QDRANT_MODE` 改回 `local`，直接在 `data/qdrant/` 上跑；
+> ③ 不想建索引 → 用下面 `index_jsonl.py import` 灌入随仓库分发的 `data/index.jsonl`（约 194 KB）。
+
+本机跑 `server` 模式，用 **Qdrant 官方 Windows 原生二进制**（`qdrant-x86_64-pc-windows-msvc.zip` v1.20.3），不依赖 Docker：
 
 ```bash
-python backend/scripts/check_qdrant.py          # local 模式：检查集合、维度、文档数
-python backend/scripts/check_qdrant.py --json
+cd ~/qdrant-server && ./qdrant.exe      # REST 6333 / gRPC 6334，storage 落在同目录 storage/
 ```
 
-只有想用独立向量库服务时才需要 Docker：
+Web UI 在 <http://localhost:6333/dashboard>。注意 release 压缩包**只含二进制、不含静态资源**，
+需另取 `qdrant-web-ui` 的 `dist-qdrant.zip` 解压为 `qdrant-server/static/`，否则 `/dashboard` 返回 404。
+
+连接检查：
 
 ```bash
-docker compose up -d qdrant                     # 只起 Qdrant（6333/6334）
-# 然后把 backend/.env 改成：
-#   QDRANT_MODE=server
-#   QDRANT_URL=http://127.0.0.1:6333
-python backend/scripts/check_qdrant.py          # server 模式同样用这个脚本验收
+python backend/scripts/check_qdrant.py          # 检查集合、维度、文档数
+python backend/scripts/check_qdrant.py --json   # 额外报告 config_drift
 ```
+
+**索引搬运与分发**：Qdrant 快照打包的是整个 storage 结构，33 个点也要约 400 MB，不适合入库分发。
+改用点级 JSONL（同一份数据约 194 KB），文本可 diff、不绑定 Qdrant 版本：
+
+```bash
+python backend/scripts/index_jsonl.py export --src server --out data/index.jsonl
+python backend/scripts/index_jsonl.py import --in data/index.jsonl --out local --drop
+```
+
+从 local 迁到 server 也可直连搬运现有向量，**不重新 embedding**、保持向量空间一致：
+
+```bash
+python backend/scripts/migrate_local_to_server.py
+```
+
+想用 Docker 起服务时仍然可用 `docker compose up -d qdrant`，把 `QDRANT_URL` 指向 `http://127.0.0.1:6333` 即可。
 
 > `docker-compose.yml` 中 Qdrant 镜像固定为 `qdrant/qdrant:v1.12.1`，数据卷为 `qdrant_data`；
-> 客户端兼容 `qdrant-client 1.12+` 的新旧两代查询 API。当前工作机未安装 Docker，
-> 因此本机使用 local 模式（已验证集合 `literag_chunks`、dim=1024、33 条向量文档）。
+> 客户端兼容 `qdrant-client 1.12+` 的新旧两代查询 API。已验证集合 `literag_chunks`、dim=1024、33 条向量文档。
 
 **检索链路实测**：用项目自身 embedder 发查询后，`build_container()` 装配出的
 `vector.name == "qdrant"`，top-5 正常返回，确认没有静默降级到内存库；服务退出时
@@ -705,7 +732,7 @@ nDCG@k、MRR@k、Hit@k；生成指标：Faithfulness（句子级证据支撑）�
 
 **历史结果（降级模式，见 `docs/EVAL_REPORT.md`）**：Recall@6 从 0.775 → **1.000**（+29%），
 nDCG@6 从 0.638 → 0.888（+39%），引用准确率 1.000，数值保真率 0.887。
-该报告的跑分来自上次可运行环境；当前验收机已安装 `qdrant-client 1.20.0` 且 Qdrant local 可用，
+该报告的跑分来自上次可运行环境；当前验收机已安装 `qdrant-client 1.20.0` 并运行 Qdrant server 模式（原生 `qdrant.exe` 1.20.3），
 但端到端评测仍因解析/模型依赖与历史报告口径未重跑，**未伪造新分数**，新增指标的定义已写入报告第 4 节。
 评测还直接推动了三个真实修复（公式符号词典、多篇结果均衡、中英双语查询扩展），
 详见报告第 6 节「评测驱动的改进记录」。

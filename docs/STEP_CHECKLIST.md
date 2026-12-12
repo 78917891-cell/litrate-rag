@@ -25,14 +25,14 @@
 | 新建项目文件夹 | ✅ 仓库根 `Literag`（backend/ + frontend/ + docs/ + data/） | `ls` |
 | `requirements.txt` | ✅ `backend/requirements.txt`（核心） + 根目录同名同步版 | `cat backend/requirements.txt` |
 | mineru | ✅ 已支持并自动探测，未安装则降级 PyMuPDF | `PDF_PARSER=auto`；`app/adapters/pdf_parser.py:764` 分支 |
-| qdrant-client | ✅ 已安装 1.20.0；`QDRANT_MODE=local` 使用真实 collection | `data/qdrant/`；`python backend/scripts/check_qdrant.py` 显示 `literag_chunks` / dim=1024 / 33 条向量文档 |
+| qdrant-client | ✅ 已安装 1.20.0；`QDRANT_MODE=server` 连原生 `qdrant.exe` 1.20.3 真实 collection | `http://localhost:6333`；`python backend/scripts/check_qdrant.py` 显示 `literag_chunks` / dim=1024 / 33 条向量文档 |
 | sentence-transformers（BGE-M3） | ✅ 已支持，探测顺序 FlagEmbedding → sentence-transformers；索引绑定 `provider:model:dim` 身份 | `app/adapters/embedding.py` 的 `identity()`；`app/repositories/vector_repo.py` |
 | FlagEmbedding（BGE-Reranker） | ✅ 已支持 | `app/adapters/reranker.py:43` |
 | fastapi / uvicorn / python-dotenv | ✅ 均在核心依赖里 | 服务实际运行中 |
 | rank-bm25 | ⚠️ 改为自研 BM25（`app/repositories/bm25_repo.py`），中文需 unigram+bigram 分词，通用库不满足 | `tests/test_eval_metrics.py` 等覆盖 |
 | sqlite3 | ✅ 标准库，`data/literag.db`（含 papers/chunks/feedback/study_projects/annotations 等表） | `sqlite3` 实测：papers 2 行、chunks 30 行 |
-| `.env` 配置 Qwen-VL key / Qdrant 地址 / 模型参数 | ✅ **本次补齐**（原先只有 `.env.example`，缺实际 `.env`） | `backend/.env` + 根 `.env` 已建；含 `VLM_MODEL=qwen2.5-vl-72b-instruct`、`QDRANT_MODE=local` 等 30+ 项 |
-| 启动 Qdrant | ✅ 两种模式任选：本地文件模式（默认，无需 Docker）/ `docker-compose.yml` 一键起服务 | `QDRANT_MODE=local\|server`；`docker compose up -d qdrant` |
+| `.env` 配置 Qwen-VL key / Qdrant 地址 / 模型参数 | ✅ **本次补齐**（原先只有 `.env.example`，缺实际 `.env`） | `backend/.env` + 根 `.env` 已建；含 `VLM_MODEL=qwen2.5-vl-72b-instruct`、`QDRANT_MODE=server` 等 30+ 项 |
+| 启动 Qdrant | ✅ 本机跑 server 模式：原生 `qdrant.exe` 1.20.3（无需 Docker）；也保留 `docker-compose.yml` 方案 | `QDRANT_MODE=server` + `QDRANT_URL=http://localhost:6333`；Web UI 见 `:6333/dashboard` |
 
 > ⚠️ 本机**无可用 GPU**，`EMBED_PROVIDER=auto` 会一路降级到哈希向量。这不是缺陷：
 > 降级会在响应里显式标注"非模型生成"，且所有 logged warning（`embedder_fallback`）可见。
@@ -84,8 +84,8 @@
 | `generation.py` | 第 5 步 | `python generation.py "损失函数中 lambda 是什么？" --stream` | 4 条证据含 LaTeX 符号释义 + 配图 URL，流式分块正常 |
 | `main.py` | 第 6 步 | `python main.py --list-routes` | 45 个业务接口全部列出（不占端口） |
 
-> ⚠ 跑 `ingest.py` / `retrieval.py` / `generation.py` 前先停掉 uvicorn：
-> Qdrant 本地文件模式单进程锁，被占时会降级成内存库。入口已内置显式告警。
+> ⚠ 跑 `ingest.py` / `retrieval.py` / `generation.py` 前留意向量库模式：
+> `server` 模式下与 uvicorn 可并行；若切回 `local`（单进程锁）则必须先停服务，否则会降级成内存库。入口已内置显式告警。
 
 ---
 
@@ -211,7 +211,7 @@ KPI 卡片从正文第一张表格里解析出来。重跑评测后刷新页面�
 光说"能跑通"没有意义，所以把整条链路固化成了脚本：
 
 ```bash
-# 前置：uvicorn 必须已启动（且不要同时跑 CLI 入库，Qdrant 本地模式是单进程锁）
+# 前置：uvicorn 必须已启动（server 模式下 CLI 入库可并行执行）
 python scripts/smoke_e2e.py
 ```
 
@@ -262,10 +262,10 @@ python scripts/smoke_e2e.py
 | 数值保真率 | — | 0.887 | — |
 
 > 2026-12-11 复核：新增的 Precision@k / MRR@k / Hit@k / Answer Relevancy 已写入 `evaluate.py` 报告模板与单测。
-> 当前验收机已安装 `qdrant-client 1.20.0`，Qdrant local 真实可用；端到端评测仍需真实解析/模型依赖，
+> 当前验收机已安装 `qdrant-client 1.20.0`，Qdrant server 模式（原生 `qdrant.exe` 1.20.3）真实可用；端到端评测仍需真实解析/模型依赖，
 > 没有重跑，也没有补造这些指标的数值。如需看前后差异，用 `eval_diff.py` 对比两份已有报告即可。
 
-> 跑评测前**必须先停 uvicorn**：Qdrant 本地文件模式不支持多进程，否则会静默降级成空内存库
+> 跑评测前留意模式：`server` 模式可与 uvicorn 并行；若切回 `local` 则**必须先停 uvicorn**（单进程锁，否则静默降级成空内存库）
 > （脚本内置守卫会显式报错，不会给出假数字）。
 
 ---
