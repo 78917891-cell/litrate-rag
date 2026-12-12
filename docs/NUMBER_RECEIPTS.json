@@ -45,13 +45,13 @@
       "id": "submission_readiness",
       "file": "docs/SUBMISSION_READINESS.md",
       "pattern": "PASS (\\d+) / WARN (\\d+) / BLOCKED (\\d+)",
-      "expected": ["15", "0", "2"],
+      "expected": ["16", "0", "1"],
       "receipt": {
         "kind": "cmd",
         "command": "python backend/scripts/check_submission.py",
         "cwd": ".",
         "expected_exit": 1,
-        "quote": "PASS 15 / WARN 0 / BLOCKED 2"
+        "quote": "PASS 16 / WARN 0 / BLOCKED 1"
       }
     },
     {

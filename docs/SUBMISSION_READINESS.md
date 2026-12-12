@@ -1,18 +1,18 @@
 # 竞赛提交就绪检查
 
-> 生成时间：2026-12-12T14:40:44+08:00
-> 结论：**不可提交**；PASS 15 / WARN 0 / BLOCKED 2
+> 生成时间：2026-12-12T23:56:41+08:00
+> 结论：**不可提交**；PASS 16 / WARN 0 / BLOCKED 1
 
 | 状态 | 检查项 | 说明 | 处理建议 |
 | --- | --- | --- | --- |
 | PASS | 工作区干净 | git status 为空（已排除检查产物 docs/SUBMISSION_READINESS.md） | — |
-| BLOCKED | 公开仓库 / 评审权限 | 本地仓库没有 remote | 推送到 Gitee/GitHub Public，或给评委开放仓库权限；然后把链接填入提交系统 |
+| PASS | 公开仓库 / 评审权限 | origin	https://github.com/78917891-cell/litrate-rag.git (fetch) | — |
 | PASS | 版本 tag | 已有 v1.0.0 / v1.1.0 / v1.2.0；最近 tag=v1.2.0 | — |
-| PASS | 交付文件 README.md | 64,421 bytes，已入库 | — |
+| PASS | 交付文件 README.md | 69,335 bytes，已入库 | — |
 | PASS | 交付文件 docs/技术文档.pdf | 2,151,001 bytes，已入库 | — |
 | PASS | 交付文件 docs/作品介绍文档.pdf | 3,150,506 bytes，已入库 | — |
 | PASS | 交付文件 docs/PROMPT_HISTORY_SNAPSHOT.md | 75,228 bytes，已入库 | — |
-| PASS | 交付文件 docs/PROMPT_LOG.md | 48,650 bytes，已入库 | — |
+| PASS | 交付文件 docs/PROMPT_LOG.md | 53,045 bytes，已入库 | — |
 | PASS | 交付文件 docs/EVAL_REPORT.md | 7,171 bytes，已入库 | — |
 | PASS | 交付文件 docs/借鉴与完善报告.docx | 13,932 bytes，已入库 | — |
 | PASS | 交付文件 答辩PPT/答辩PPT.pptx | 53,133 bytes，已入库 | — |
@@ -20,7 +20,7 @@
 | BLOCKED | 公开视频链接 | README 中没有 B 站/抖音/腾讯视频/YouTube 链接 | 把 1080p 视频上传到公开平台，将链接填入 README §9.2 和提交系统（不要交网盘链接） |
 | PASS | .env 未入库 | 未跟踪 .env / data / mp4 | — |
 | PASS | 疑似真实 API Key | 未发现长 sk- 密钥 | — |
-| PASS | Qdrant 数据库 | local / literag_chunks / dim=1024 / points=33 | — |
+| PASS | Qdrant 数据库 | server / literag_chunks / dim=1024 / points=33 | — |
 | PASS | 一键验收入口 | backend/scripts/verify.py 存在；本检查不代跑（请在提交前单独执行） | — |
 
 ## 说明
