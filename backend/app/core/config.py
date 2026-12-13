@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # ---------- 服务 ----------
     APP_ENV: Literal["dev", "test", "prod"] = "dev"
     LOG_LEVEL: str = "INFO"
+    # 命名配置预设（high_quality / fast / debug）：留空=不改任何参数。
+    # 生效方式见 core/profiles.py，CLI 的 -s 与这里的 .env 走同一套应用逻辑。
+    PROFILE: str = ""
     API_PREFIX: str = "/api/v1"
     HOST: str = "127.0.0.1"
     PORT: int = 8000
@@ -141,6 +144,19 @@ class Settings(BaseSettings):
     # 结构化答案抽取（Typed RAG 思路）：按提问类型套用固定字段（dataset/metric/value 等），
     # 抽不到就标缺失、关键字段全空则确定性拒答。规则 typed-answer-v1，绝不猜数值。
     TYPED_ANSWER_ENABLED: bool = True
+    # RCS 语境化摘要（借鉴 paper-qa）：逐块抽关键句 + 打 1–10 分，再按 cutoff 筛选。
+    # 摘要一律取原文句子（不改写），否则 citation_check 的逐字校验会全线失效。
+    CONTEXTUAL_SUMMARY_ENABLED: bool = True
+    CONTEXTUAL_SUMMARY_MAX_SENTENCES: int = 2
+    # 相关度阈值（1–10，inclusive）。默认 1.0 = 全部保留，与 paper-qa 默认一致；
+    # 调高才真的裁。全部低于阈值时守底留最高分 1 条，不让 RCS 自己造出拒答。
+    EVIDENCE_RELEVANCE_CUTOFF: float = 1.0
+    # 最终进答案的来源数上限（与 RERANK_TOP_K 这个候选数分开控制，对应 paper-qa 的
+    # evidence_k ≠ answer_max_sources）。0 表示不额外裁剪。
+    ANSWER_MAX_SOURCES: int = 6
+    # 证据来源标记：给每条证据/引用标 source_kind 与 used_images，
+    # 让「这条结论是看图得出的还是读正文得出的」在响应与前端可查。
+    EVIDENCE_SOURCE_TAGGING_ENABLED: bool = True
     # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
     CACHE_ENABLED: bool = True
 
@@ -185,6 +201,34 @@ class Settings(BaseSettings):
     def _check_topk(cls, v: int) -> int:
         if v <= 0:
             raise ValueError("召回/精排数量必须为正整数")
+        return v
+
+    @field_validator("PROFILE")
+    @classmethod
+    def _check_profile(cls, v: str) -> str:
+        # 延迟导入：profiles 反向依赖 Settings，模块级导入会成环
+        from app.core.profiles import PROFILE_NAMES, normalize
+
+        name = normalize(v)
+        if name and name not in PROFILE_NAMES:
+            raise ValueError(
+                f"未知配置预设「{v}」，可选：{', '.join(PROFILE_NAMES)}（留空=不改任何参数）"
+            )
+        return name
+
+    @field_validator("EVIDENCE_RELEVANCE_CUTOFF")
+    @classmethod
+    def _check_cutoff(cls, v: float) -> float:
+        # 打分是 1–10 分制，cutoff 落在区间外会变成「全裁」或「永远不裁」的隐式行为
+        if not 1.0 <= v <= 10.0:
+            raise ValueError("证据相关度阈值必须在 1~10 之间（1=全留，10=只留最相关）")
+        return v
+
+    @field_validator("ANSWER_MAX_SOURCES")
+    @classmethod
+    def _check_max_sources(cls, v: int) -> int:
+        if v < 0 or v > 20:
+            raise ValueError("最终来源数上限必须在 0~20 之间（0 表示不裁剪）")
         return v
 
     @model_validator(mode="after")
@@ -251,7 +295,14 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     # lru_cache 会屏蔽 os.environ 的运行时改动，测试/CLI 里可显式 reload
-    return Settings()
+    settings = Settings()
+    # 预设在这里落地，而不是只在 CLI 里认 -s：`.env` 写 PROFILE=fast 时
+    # 走 API 的网页端与 CLI 拿到的是同一套生效参数。
+    if settings.PROFILE:
+        from app.core.profiles import apply_profile
+
+        settings, _ = apply_profile(settings, settings.PROFILE)
+    return settings
 
 
 def reload_settings() -> Settings:

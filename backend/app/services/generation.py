@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, field
 
 from app.core.logging import get_logger
+from app.core.profiles import profile_report
 from app.domain.entities import Element, ElementType
 from app.pipelines.agentic import (
     AGENTIC_PROMPT_VERSION,
@@ -18,6 +19,12 @@ from app.pipelines.agentic import (
 from app.pipelines.citation_check import validate_citations
 from app.pipelines.chunking import estimate_tokens
 from app.pipelines.context_compression import compress_blocks
+from app.pipelines.contextual_summary import (
+    CONTEXTUAL_SUMMARY_VERSION,
+    select_summaries,
+    summarize_blocks,
+    summary_line as rcs_summary,
+)
 from app.pipelines.no_retrieve import DIRECT_ANSWER, decide_retrieval
 from app.pipelines.conflict import detect_conflicts, format_conflict_hint
 from app.pipelines.evidence_grading import (
@@ -46,6 +53,10 @@ from app.pipelines.reflexion import (
     build_reflexion_messages,
     parse_reflexion,
     to_report as reflexion_report,
+)
+from app.pipelines.source_tagging import (
+    summary_line as source_tags_summary,
+    tag_evidence_sources,
 )
 from app.pipelines.prompts import (
     PROMPT_VERSION,
@@ -135,6 +146,12 @@ class Prepared:
     refused: bool = False
     refusal_reason: str = ""
     grading: dict = field(default_factory=dict)
+    # RCS 语境化摘要（借鉴 paper-qa）：报告用于审计「谁被裁了、为什么」，
+    # key_sentences 只做筛选与提示，**不改写证据原文**，否则 citation_check 逐字校验会失效。
+    rcs: dict = field(default_factory=dict)
+    key_sentences: dict[str, list[str]] = field(default_factory=dict)
+    # 证据来源标记：哪条结论是看图得出的、哪条只是图注文字
+    source_tags: dict = field(default_factory=dict)
     # 免检索：问候/元问题直接给确定性回复，不走检索与生成
     direct_answer: str = ""
 
@@ -244,6 +261,14 @@ class GenerationService:
         evidences, blocks, grading = await self._grade_evidences(
             req.question, evidences, blocks, stages
         )
+
+        # 3.4) RCS 语境化摘要（借鉴 paper-qa）：逐块打分 + cutoff 筛选 + 最终来源数上限。
+        # 放在分级之后：分级管「相不相关」（语义档位），RCS 管「给几条」（阈值与数量），
+        # 两者都不改 [E*] 编号，也不造出拒答。
+        evidences, blocks, rcs_report, key_sentences = self._apply_contextual_summary(
+            req.question, evidences, blocks, stages
+        )
+
         refused = bool(getattr(self.c.settings, "REFUSAL_GATE_ENABLED", True)) and not evidences
         refusal_reason = ""
         if refused:
@@ -279,6 +304,10 @@ class GenerationService:
             )
         )
 
+        # 4.1) 证据来源标记：必须在 VLM 读图之后算，否则 figure_image 与 figure_caption
+        # 分不开——两者的差别正是「结论有没有真的用到图」。
+        source_tags = self._tag_sources(evidences, stages)
+
         preset_meta = get_preset(req.preset)
         preset_addendum = preset_meta.answer_addendum if preset_meta else ""
         conflict_hint = format_conflict_hint(conflicts)
@@ -298,6 +327,9 @@ class GenerationService:
             refused=refused,
             refusal_reason=refusal_reason,
             grading=grading,
+            rcs=rcs_report,
+            key_sentences=key_sentences,
+            source_tags=source_tags,
         )
 
     def _build_trace(
@@ -320,8 +352,17 @@ class GenerationService:
 
         candidates: list[TraceCandidate] = []
         gate = outcome.gate_threshold or 0.0
-        for i, hit in enumerate(outcome.candidates):
-            selected = i < len(evidences)
+        # 编号是按 hits 顺序生成的（_build_evidences 就是这么编的），这里用 chunk_id 反查。
+        # 不能拿候选下标硬配：证据经分级 / RCS / 预算裁剪后会变短变序，
+        # 按下标猜会打出「明明被裁掉、却仍标为已入选」的假象。
+        ref_by_chunk = {
+            hit.chunk.chunk_id: f"E{i}"
+            for i, hit in enumerate(getattr(outcome, "hits", []), start=1)
+        }
+        alive_refs = {e.citation_ref.strip("[]") for e in evidences}
+        for hit in outcome.candidates:
+            ref = ref_by_chunk.get(hit.chunk.chunk_id, "")
+            selected = bool(ref) and ref in alive_refs
             candidates.append(
                 TraceCandidate(
                     chunk_id=hit.chunk.chunk_id,
@@ -330,7 +371,7 @@ class GenerationService:
                     page=hit.chunk.page,
                     element_type=hit.chunk.element_type.value,
                     figure_no=hit.chunk.figure_no,
-                    evidence_id=f"E{i + 1}" if selected else "",
+                    evidence_id=ref if selected else "",
                     dense_rank=hit.dense_rank,
                     sparse_rank=hit.sparse_rank,
                     fused_score=round(hit.fused_score, 6),
@@ -360,6 +401,7 @@ class GenerationService:
             feedback_terms=list(getattr(outcome, "feedback_terms", [])),
             retrieval_mode=getattr(outcome, "retrieval_mode", "thinking"),
             l0_route=getattr(outcome, "l0_route", {}),
+            profile=profile_report(self.c.settings),
             candidates=candidates,
         )
 
@@ -537,6 +579,89 @@ class GenerationService:
         ))
         return new_evidences, new_blocks, report
 
+    # ------------------------------------------------------------------ RCS 语境化摘要
+    def _apply_contextual_summary(
+        self,
+        question: str,
+        evidences: list[Evidence],
+        blocks: list[str],
+        stages: list[StageInfo],
+    ) -> tuple[list[Evidence], list[str], dict, dict[str, list[str]]]:
+        """RCS：逐块打分 → 按 cutoff 筛选 → 限最终来源数（借鉴 paper-qa 的 RCS）。
+
+        与 paper-qa 的两处关键差异（改之前先看 pipelines/contextual_summary.py 头部）：
+        1. 摘要**只做筛选与审计**，不替换进 prompt 的证据原文。原因是本项目
+           `citation_check` 要求引用 snippet 逐字命中证据原文，摘要若改写过措辞，
+           所有引用会一起判失效。
+        2. `[E*]` 编号保持原位不重排，与 `_fit_budget` / `_grade_evidences` 的既有约定一致；
+           重编号会让 trace、citations、降级回答三处一起错位。
+
+        对应 paper-qa 的两个旋钮：候选数是检索层的 `RERANK_TOP_K`，最终来源数是
+        `ANSWER_MAX_SOURCES`，中间由 `EVIDENCE_RELEVANCE_CUTOFF` 筛。
+        """
+        settings = self.c.settings
+        enabled = getattr(settings, "CONTEXTUAL_SUMMARY_ENABLED", True)
+        max_sents = getattr(settings, "CONTEXTUAL_SUMMARY_MAX_SENTENCES", 2)
+        cutoff = float(getattr(settings, "EVIDENCE_RELEVANCE_CUTOFF", 1.0))
+        max_sources = int(getattr(settings, "ANSWER_MAX_SOURCES", 0))
+
+        if not enabled or not blocks or not evidences:
+            stages.append(StageInfo(
+                name="contextual_summary", elapsed_ms=0,
+                detail="已关闭/无证据 → 跳过 RCS 语境化摘要",
+            ))
+            return evidences, blocks, {"version": CONTEXTUAL_SUMMARY_VERSION, "skipped": True}, {}
+
+        t = time.perf_counter()
+        summaries = summarize_blocks(question, blocks, max_sentences=max_sents)
+        kept, report = select_summaries(summaries, cutoff=cutoff, max_sources=max_sources)
+        # 把逐块分数与关键句一并留在报告里：评审可以照着公式手算复核，不用信黑箱
+        report["scores"] = [{"ref": s.ref, "score": s.score} for s in summaries]
+        report["key_sentences"] = {s.ref: list(s.key_sentences) for s in summaries if s.key_sentences}
+
+        # 按 ref 对齐 block 与 evidence。不能按下标硬配：预算不足时 blocks 末尾会追加一条
+        # `[系统提示]`（无 [E*]），分级跳过时两者的长度也可能不一致。
+        block_by_ref: dict[str, str] = {}
+        tail_blocks: list[str] = []
+        for block in blocks:
+            m = REF_RE.search(block)
+            if m:
+                block_by_ref[f"[E{m.group(1)}]"] = block
+            else:
+                tail_blocks.append(block)
+        ev_by_ref = {e.citation_ref: e for e in evidences}
+
+        new_evidences: list[Evidence] = []
+        new_blocks: list[str] = []
+        for pos in kept:
+            ref = f"[{summaries[pos].ref}]"
+            ev, block = ev_by_ref.get(ref), block_by_ref.get(ref)
+            if ev is None or block is None:
+                continue
+            new_evidences.append(ev)
+            new_blocks.append(block)
+
+        if not new_evidences:
+            # select_summaries 已守底留最高分 1 条；真出现空集就整单退回，绝不造出拒答
+            stages.append(StageInfo(
+                name="contextual_summary",
+                elapsed_ms=int((time.perf_counter() - t) * 1000),
+                detail="RCS 未能与任何证据对齐 → 退回原证据集",
+            ))
+            return evidences, blocks, {**report, "fallback": True}, {}
+
+        kept_refs = {f"[{summaries[p].ref}]" for p in kept}
+        key_sentences = {
+            ref: sents for ref, sents in report["key_sentences"].items()
+            if f"[{ref}]" in kept_refs
+        }
+        stages.append(StageInfo(
+            name="contextual_summary",
+            elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=rcs_summary(report) + "；摘要仅用于筛选审计，证据原文与编号不变",
+        ))
+        return new_evidences, new_blocks + tail_blocks, report, key_sentences
+
     # ------------------------------------------------------------------ 证据
     def _build_evidences(self, hits) -> list[Evidence]:
         # 一次性取回父块，用于向上扩展上下文
@@ -584,6 +709,22 @@ class GenerationService:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("vlm_figure_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
         return selected
+
+    def _tag_sources(self, evidences: list[Evidence], stages: list[StageInfo]) -> dict:
+        """标注每条证据的来源（看图 / 图注 / 正文 / 表格 / 公式）。
+
+        必须在 `_enrich_figures` 之后调用：`figure_image` 与 `figure_caption` 的唯一区别
+        就是 `vlm_note` 有没有内容，早于读图算会把所有插图一律降级成「只用了图注」。
+        """
+        enabled = getattr(self.c.settings, "EVIDENCE_SOURCE_TAGGING_ENABLED", True)
+        t = time.perf_counter()
+        report = tag_evidence_sources(evidences, enabled=enabled)
+        stages.append(StageInfo(
+            name="source_tagging",
+            elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=source_tags_summary(report),
+        ))
+        return report
 
     def _evidence_block(self, idx: int, ev: Evidence) -> str:
         kind = {
@@ -735,9 +876,19 @@ class GenerationService:
                     classify_intent(req.question), self.c.settings.EVIDENCE_TOKEN_BUDGET
                 ),
             )
+            # 重试路径同样过一遍 RCS，否则反思重生成会绕过 cutoff 与来源数上限，
+            # 同一进程里两条链路的口径就不一致了
+            evidences, blocks, rcs_report, key_sents = self._apply_contextual_summary(
+                req.question, evidences, blocks, prepared.stages
+            )
+            prepared.rcs = rcs_report
+            prepared.key_sentences = key_sents
             if not evidences:
                 return None
             prepared.evidences = evidences
+            # 重试没再跑 VLM 读图，所以插图会如实降级成 figure_caption；
+            # 这里必须重标，否则响应里留着上一轮的 source_tags，指向已不存在的证据。
+            prepared.source_tags = self._tag_sources(evidences, prepared.stages)
             prepared.blocks = blocks
             prepared.messages = build_answer_messages(
                 prepared.rewritten, blocks, get_preset(req.preset).answer_addendum
@@ -911,6 +1062,9 @@ class GenerationService:
             refused=prepared.refused,
             refusal_reason=prepared.refusal_reason,
             grading=prepared.grading,
+            rcs=prepared.rcs,
+            source_tags=prepared.source_tags,
+            profile=profile_report(self.c.settings),
             citation_check=citation_check.model_dump(),
             faithfulness=faith_report,
             reflexion=reflex_report,
@@ -954,6 +1108,9 @@ class GenerationService:
             "refused": prepared.refused,
             "refusal_reason": prepared.refusal_reason,
             "grading": prepared.grading,
+            "rcs": prepared.rcs,
+            "source_tags": prepared.source_tags,
+            "profile": profile_report(self.c.settings),
         }
 
         t = time.perf_counter()
@@ -1083,6 +1240,8 @@ def parse_citations(evidences: list[Evidence], answer: str) -> list[Citation]:
                 element_id="",
                 snippet=ev.text[:260],
                 image_url=ev.image_url,
+                source_kind=ev.source_kind,
+                used_images=ev.used_images,
             )
         )
     return out
@@ -1183,7 +1342,11 @@ def _compose_degraded_answer(prepared: Prepared) -> str:
         loc = f"《{ev.paper_title}》第 {ev.page} 页"
         if ev.figure_no:
             loc += f" · Figure {ev.figure_no}"
-        lines.append(f"- [E{i}] {loc}｜{_evidence_line(ev)}")
+        # 用证据自带的 citation_ref，不能按列表位置重新数：分级 / RCS / 预算裁剪后
+        # 编号会有空洞（E1、E3、E5），重新编号会让这里的 [E*] 与 citation_check、
+        # 前端证据列表对不上，parse_citations 还会把对不上的引用直接丢掉。
+        ref = ev.citation_ref or f"[E{i}]"
+        lines.append(f"- {ref} {loc}｜{_evidence_line(ev)}")
     lines += [
         "",
         "## 推断（非原文）",

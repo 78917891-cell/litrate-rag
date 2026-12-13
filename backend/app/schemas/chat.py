@@ -37,6 +37,9 @@ class Citation(BaseModel):
     element_id: str = ""
     snippet: str = ""
     image_url: str = ""
+    # 来源标记：结论是看图得出（figure_image）还是只用了图注文字（figure_caption）
+    source_kind: str = ""
+    used_images: bool = False
 
 
 class Evidence(BaseModel):
@@ -54,6 +57,10 @@ class Evidence(BaseModel):
     image_url: str = ""
     score: float = 0.0
     vlm_note: str = ""
+    # 来源标记（source-tag-v1）：text / figure_image / figure_caption / table / formula。
+    # used_images 与 paper-qa 同名，表示这条证据的结论真的用到了图，而不只是图注文字。
+    source_kind: str = ""
+    used_images: bool = False
 
 
 class StageInfo(BaseModel):
@@ -104,6 +111,7 @@ class RetrievalTrace(BaseModel):
     feedback_terms: list[str] = Field(default_factory=list)  # 由差评反馈复用的检索词
     retrieval_mode: str = "thinking"  # QUICK / THINKING 检索档位（OpenViking 思路）
     l0_route: dict = Field(default_factory=dict)  # L0 摘要前置路由结果
+    profile: dict = Field(default_factory=dict)  # 生效的命名配置预设（high_quality/fast/debug）
     candidates: list[TraceCandidate] = Field(default_factory=list)
 
 
@@ -122,6 +130,9 @@ class ChatResponse(BaseModel):
     refused: bool = False  # 证据分级后无可用证据：确定性拒答，未调用生成模型
     refusal_reason: str = ""
     grading: dict = Field(default_factory=dict)  # 逐条证据分级结果
+    rcs: dict = Field(default_factory=dict)  # RCS 语境化摘要：逐块打分、cutoff 筛选、最终来源数
+    source_tags: dict = Field(default_factory=dict)  # 证据来源标记统计（看图 / 图注 / 正文）
+    profile: dict = Field(default_factory=dict)  # 本次回答生效的配置预设及参数
     citation_check: dict = Field(default_factory=dict)  # 引用逐字校验结果
     faithfulness: dict = Field(default_factory=dict)  # 生成后忠实度自检（Self-RAG）
     reflexion: dict = Field(default_factory=dict)  # 答案层反思结果

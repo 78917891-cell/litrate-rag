@@ -2,6 +2,8 @@
 
 用法（在 backend 目录执行）：
     python -m app.cli info
+    python -m app.cli profiles          # 列出命名配置预设（high_quality / fast / debug）
+    python -m app.cli -s fast ask "这篇论文的核心方法是什么"
     python -m app.cli freshness        # 数据新鲜度检查 -> data/freshness.json
     python -m app.cli ingest a.pdf b.pdf
     python -m app.cli reindex            # 重建所有 ready 论文的索引
@@ -22,8 +24,14 @@ from pathlib import Path
 from app.core.config import load_env_file, reload_settings
 
 
-def _container():
+def _container(profile: str = ""):
     settings = reload_settings()
+    # 预设来自 .env 的 PROFILE 时，reload_settings 内部已经应用过一遍；
+    # CLI 显式 -s 再盖一次。每个预设覆盖同一组键，所以覆盖是确定的、不会串味。
+    if profile:
+        from app.core.profiles import apply_profile
+
+        settings, _ = apply_profile(settings, profile)
     settings.ensure_dirs()
     from app.core.logging import setup_logging
 
@@ -35,8 +43,8 @@ def _container():
     return c
 
 
-def cmd_info(_args) -> int:
-    c = _container()
+def cmd_info(args) -> int:
+    c = _container(getattr(args, "profile", ""))
     print("=== Literag 运行时能力 ===")
     for k, v in c.capabilities().items():
         print(f"  {k:14s} {v}")
@@ -51,7 +59,35 @@ def cmd_info(_args) -> int:
         summary += f"（漂移：{', '.join(compared['changed'])}）"
     print(f"  {'index_config':14s} {summary}")
     print(f"  {'papers':14s} {len(c.papers.list_all())}")
+
+    # 生效的命名配置预设：不看这一段，就分不清「被预设关掉了」与「本来就没开」
+    from app.core.config import Settings as _Settings
+    from app.core.profiles import PROFILE_KEYS, describe_profile, get_profile, profile_report
+
+    report = profile_report(c.settings)
+    if report["name"]:
+        print(f"  {'profile':14s} {describe_profile(get_profile(report['name']))}")
+        # 与「未应用预设」的 Settings 逐项对比，只打印真的被改掉的那几项
+        baseline = _Settings()
+        for key in PROFILE_KEYS:
+            before, after = getattr(baseline, key, None), getattr(c.settings, key, None)
+            if before != after:
+                print(f"  {'':14s}   {key}: {before} → {after}")
+    else:
+        print(f"  {'profile':14s} 默认（未指定 -s / PROFILE，全部按 .env 与代码默认值）")
     c.close()
+    return 0
+
+
+def cmd_profiles(_args) -> int:
+    """列出命名配置预设（借鉴 paper-qa 的 -s），不启动任何适配器。"""
+    from app.core.profiles import describe_profile, list_profiles
+
+    print("=== Literag 命名配置预设（literag -s <name> ...）===")
+    for profile in list_profiles():
+        print(f"  {describe_profile(profile)}")
+        print(f"  {'':13s} {profile.summary}")
+    print("  留空 = 不改任何参数；每个预设覆盖同一组键，所以 .env 与 -s 叠加也不会串味")
     return 0
 
 
@@ -59,7 +95,7 @@ def cmd_freshness(_args) -> int:
     """数据新鲜度检查（OpenViking freshness 思路）：只告警，不改数据。"""
     from app.pipelines.freshness import aggregate, evaluate_paper, to_dict
 
-    c = _container()
+    c = _container(getattr(args, "profile", ""))
     all_papers = c.papers.list_all()
     items = []
     for p in all_papers:
@@ -88,7 +124,7 @@ def cmd_freshness(_args) -> int:
 
 
 def cmd_ingest(args) -> int:
-    c = _container()
+    c = _container(getattr(args, "profile", ""))
     from app.services.ingestion import IngestionService
 
     service = IngestionService(c)
@@ -117,7 +153,7 @@ def cmd_ingest(args) -> int:
 
 def cmd_reindex(args) -> int:
     """按当前分块策略重建索引（不重新解析 PDF、不调用 VLM/LLM）。"""
-    c = _container()
+    c = _container(getattr(args, "profile", ""))
     from app.services.ingestion import IngestionService
 
     service = IngestionService(c)
@@ -144,7 +180,7 @@ def cmd_reindex(args) -> int:
 
 
 def cmd_ask(args) -> int:
-    c = _container()
+    c = _container(getattr(args, "profile", ""))
     from app.schemas.chat import ChatRequest
     from app.services.generation import GenerationService
 
@@ -173,7 +209,7 @@ def cmd_diagnose(args) -> int:
         build_refine_messages, diagnose, diagnose_many, parse_refinement,
     )
 
-    c = _container()
+    c = _container(getattr(args, "profile", ""))
     records = c.feedback.list_recent(limit=args.limit, rating="down")
     report = diagnose_many(records)
 
@@ -209,7 +245,7 @@ def cmd_diagnose(args) -> int:
 
 
 def cmd_export_log(args) -> int:
-    c = _container()
+    c = _container(getattr(args, "profile", ""))
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(c.devlog.export_markdown(limit=args.limit), encoding="utf-8")
@@ -220,10 +256,18 @@ def cmd_export_log(args) -> int:
 
 def main() -> int:
     load_env_file()
+    from app.core.profiles import PROFILE_NAMES
+
     parser = argparse.ArgumentParser(prog="literag", description="学术文献多模态 RAG 研读助手 CLI")
+    # 命名配置预设（借鉴 paper-qa 的 -s）：全局开关，写在子命令之前，如 `literag -s fast ask "…"`
+    parser.add_argument(
+        "-s", "--profile", default="", metavar="NAME",
+        help=f"命名配置预设：{' / '.join(PROFILE_NAMES)}（留空=不改任何参数）",
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("info", help="查看运行时能力与库存").set_defaults(func=cmd_info)
+    sub.add_parser("profiles", help="列出命名配置预设与生效参数").set_defaults(func=cmd_profiles)
     sub.add_parser("freshness", help="数据新鲜度检查（只告警不改数据）").set_defaults(func=cmd_freshness)
 
     p_ingest = sub.add_parser("ingest", help="导入 PDF 论文")
