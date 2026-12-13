@@ -277,7 +277,7 @@ python scripts/smoke_e2e.py
 | SQLite：对话历史 | ✅ `chat_repo.py` / `sessions.py` |
 | SQLite：点赞踩反馈 | ✅ `feedback_repo.py`，含错误类型（证据缺失/引用错误/数值不实/答非所问/过度推断） |
 | SQLite：bad case 记录 | ✅ `GET /api/v1/chat/feedback/bad-cases` + `/feedback` 复盘页 |
-| README.md | ✅ 已到 v1.2（功能清单 66 项 / 接口清单 / 一键验收 5 阶段 / 测试用例 671） |
+| README.md | ✅ 已到 v1.2（功能清单 66 项 / 接口清单 / 一键验收 5 阶段 / 测试用例 672） |
 | .gitignore | ✅ 已忽略 `.env`、`data/`、`node_modules` 等 |
 | git 规范提交 | ✅ 按语义拆分提交 + `v1.0.0` / `v1.1.0` / `v1.2.0` 标签，`docs/GIT_CONVENTIONS.md` 有约定 |
 | 申报书 | ✅ `docs/申报文档.md`（创新点 2.1/2.2/2.3 + 六环闭环表） |
@@ -291,7 +291,7 @@ python scripts/smoke_e2e.py
 
 1. ~~**Demo 录屏**~~ —— 已完成：比赛版 1080p / 7:46，AI 协同段 224.1 秒，见 `docs/DEMO_SCRIPT.md`。
 2. ~~**索引侧上下文 / MMR 多样性 / 低置信补召回 / 反馈闭环**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.14。
-3. ~~**章节/附录锚点 / 动态选图 / Agentic 证据门禁**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.15（完成时 368 项单测，现 671 项）。
+3. ~~**章节/附录锚点 / 动态选图 / Agentic 证据门禁**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.15（完成时 368 项单测，现 672 项）。
 3a. ~~**证据分级拒答 / 引用逐字校验 / 数字收据 / 失败诊断**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.17。
 3b. ~~**轻量 MaxSim / 难负例挖掘 / 索引配置自描述**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.18。
 3c. ~~**HyDE / 忠实度自检 / 句子压缩 / 答案层反思**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.19。
@@ -300,7 +300,7 @@ python scripts/smoke_e2e.py
 3f. ~~**RCS 语境化摘要与 cutoff / 证据来源标记 / 命名配置预设 / 评测集 dev-held_out 划分**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.22，划分校验 `backend/scripts/check_splits.py`。
 3g. ~~**检索配置指纹 / 证据胶囊与校验 / 切块预览 A-B / 检索质量门禁**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.23；门禁阈值 `backend/tests/retrieval_thresholds.json`，基线 `docs/RETRIEVAL_BASELINE.json`，`verify.py` 第 5 阶段。
 3h. ~~**可观测性埋点 / 异常路径集成测试 / 并发压测**~~ —— 已完成：见 `docs/PROMPT_LOG.md` §6.24；`cli obs-report` 聚合报告，压测脚本 `backend/scripts/stress_test.py`（明确标注非验收指标、请求级限流未实现）。
-3i. **万级真实大语料基准** —— 数据集与脚本就绪（`kishormorol/researchscope-papers` / CC BY 4.0），但本机代理 502 未取到文件；现有 10000 篇数字来自**合成语料**，只压链路、不得称真实评测。网络恢复后按 §6.24 的命令补跑。
+3i. ~~**万级真实大语料基准**~~ —— 已完成：走 hf-mirror 镜像抓到 `kishormorol/researchscope-papers`（CC BY 4.0）12000 篇真实论文，隔离目录跑入库/检索/内存基准，报告 `data/corpus_benchmark_real_12000.json`（带来源 sha256 与许可清单），见 `docs/PROMPT_LOG.md` §6.24。
 4. **真实模型模式跑一遍**
    当前验收机无 GPU / API Key，解析与模型依赖仍是降级链路；`qdrant-client` 已安装，Qdrant local 可用。换机器装
    `sentence-transformers` / `FlagEmbedding` / `magic-pdf`，填 `LLM_API_KEY`，无需改代码即可切到

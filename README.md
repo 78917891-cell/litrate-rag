@@ -86,7 +86,7 @@
 63. **链路可观测性**（`literag.observability.v1`）：每行一条 JSON 事件，记录召回条数、精排分阶梯、门控阈值、token 用量、降级与告警；与 devlog 分工——devlog 留 Prompt/输出全文供比赛溯源，观测事件供机器聚合排查 bad case。`cli obs-report` 出 p50/p95、bad case 清单与降级原因；观测写失败一律吞掉、密钥打码、告警只记录不改业务结果。响应头带 `X-Observability-Event-Count`
 64. **异常路径降级**：向量库不可用时保留 BM25-only 检索；LLM 超时 / 429 / 401 时降级为证据摘录并如实标 `degraded`（不假装模型生成）；加密 PDF / 损坏文件给出可操作中文提示并落 `failed` 状态。所有降级都写观测事件，集成测试用 stub 注入覆盖，离线可跑
 65. **并发压测脚本**：`python backend/scripts/stress_test.py` 并发打 pipeline，测 p50/p95、吞吐、重试探针（429→成功）与 token 预算隔离；用 chaos 注入验证「只有被注入的请求 degraded」，事件桶与 token 累加器按请求隔离。报告明确标注**压测非验收指标**，并如实写明本项目**没有请求级限流**——上游 429 走重试 + 降级，不把「没崩」冒充「限流生效」
-66. **万级语料基准**：`fetch_large_corpus.py` 从 CC BY 4.0 公开数据集 `kishormorol/researchscope-papers`（约 34k 篇）抓真实语料并写来源/许可/sha256 清单；`corpus_benchmark.py` 在隔离临时目录测入库速度、BM25 重建、检索 p50/p95 与进程内存。网络不可用时只提供合成语料压链路，**不把合成数据冒充真实大语料评测**
+66. **万级语料基准**：`fetch_large_corpus.py` 从 CC BY 4.0 公开数据集 `kishormorol/researchscope-papers`（约 34k 篇）抓真实语料并写来源/许可/sha256 清单；`corpus_benchmark.py` 在隔离临时目录测入库速度、BM25 重建、检索 p50/p95 与进程内存。已用**12000 篇真实论文 / 38689 块**实测：入库 43.23s（277.6 docs/s）、BM25 重建 1.51s、检索 p50 4023ms / p95 4284.6ms、内存 49.4 → 1727.3 MB（报告 `data/corpus_benchmark_real_12000.json`）。网络不可用时只提供合成语料压链路，**不把合成数据冒充真实大语料评测**
 
 ---
 
@@ -724,10 +724,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，671 个用例）
+### 8.1 单元测试（pytest，672 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 671 passed, 3 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 672 passed, 3 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -827,7 +827,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 671 个（pytest；另有 3 项环境相关 skip）
+- [x] 单元测试 672 个（pytest；另有 3 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。

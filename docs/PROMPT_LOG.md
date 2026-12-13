@@ -899,20 +899,27 @@ SPLADE / ColBERT / LTR（要额外模型，降级环境跑不起来）、Dify �
   上游 429 由适配器指数退避 + 生成侧降级处理。不拿「没崩」冒充「限流生效」。
 - `tests/test_stress_test.py` 小样本跑通并锁住报告口径。
 
-**4）万级语料基准（真实数据这一项未完成，见下）**
-- 已定位公开数据集：`kishormorol/researchscope-papers`，**CC BY 4.0**，`data/papers.jsonl` 约 34k 篇 / 121 MB。
-  `fetch_large_corpus.py` 实现流式下载 + 字段归一 + sha256 清单，`--local-raw` 支持手动下载后离线规范化。
-- 本机出口被代理挡住：`httpx` 报 `ProxyError: 502 Bad Gateway`，`WebFetch` 报
-  `local fallback disabled`。因此**没有拿到真实语料**，也没有编造 manifest。
-- 为不让代码路径空转，用 `--synthetic 10000` 做了链路压测（报告里明确标 `synthetic`，
-  并写了「不得称为真实大语料评测」）：10000 篇 / 20000 块入库，两次实测 24.29s 与 85.64s
-  （机器负载差 3.5 倍，单次运行不作性能结论）；BM25 重建 10000 文档 / 1.43s；
-  检索 p50 2145.5ms（第一次）与 6355.7ms（第二次）；进程工作集 49.3 → 892.3 MB。
-  **这个数字说明 20k 块规模下内存占用明显，但不代表 BGE/Milvus 的生产性能，也不是质量指标。**
-- `tests/test_corpus_benchmark.py` 锁住来源标注与报告 schema，防止以后把合成语料写进真实评测。
+**4）万级真实语料基准（已完成）**
+- 数据集：`kishormorol/researchscope-papers`，**CC BY 4.0**，`data/papers.jsonl` 约 34k 篇 / 121 MB。
+  `fetch_large_corpus.py` 流式下载 + 字段归一 + sha256 清单，`--local-raw` 支持手动下载后离线规范化。
+- **踩坑**：官方 `huggingface.co` resolve 直链在本机代理下 `ProxyError: 502 Bad Gateway`；
+  换 `hf-mirror.com` 同路径（官方 CDN 镜像）后 206 Range 正常、完整流下载成功。
+  脚本默认 URL 已改成镜像，官方源仍可用 `--url` 指定；清单里如实记录实际 `source_url`。
+- 实抓 **12000 篇真实论文**（跳过 25 条无正文行），sha256
+  `9c291db3…b2117b3`，清单 `data/large_corpus/papers.jsonl.manifest.json`。
+- 真实基准（`data/corpus_benchmark_real_12000.json`，隔离临时 DATA_DIR，未碰线上 33 点）：
+  **12000 篇 / 38689 块，入库 43.23s（277.6 docs/s / 894.9 chunks/s）；
+  BM25 重建 26689 文档 / 1.51s；检索 p50 4023.0ms / p95 4284.6ms / max 4514.4ms
+  （20/20 非空命中）；进程工作集 49.4 → 1727.3 MB（检索后 1943.4 MB）。**
+- 口径：`hash embedding + 内存 Qdrant`，不是 BGE/Milvus 生产性能；只测延迟与可用性，
+  **不是 Recall / 忠实度等质量指标**。合成语料那组数字（10000 篇 / 2 次 24.29s 与 85.64s）
+  留在测试回归里，仅用于压链路，不与真实基准混用。
+- **第二个真坑**：真实语料的 `doc_id` 会重复，直接入库撞 `papers.paper_id` 主键；
+  基准脚本改为「重复 id 加序号后缀」，并加测试断言 12 行全部入库、不悄悄丢行。
+- `tests/test_corpus_benchmark.py` 锁住来源标注、真实/合成区分、报告 schema 与重复 id 处理。
 
-**验证**：完整 pytest **671 passed / 3 skipped**（650 → 本轮 +21：observability 10、exception_paths 6、
-stress 1、corpus_benchmark 3，另有 1 项真解析器因缺 PyMuPDF skip，合计 3 skipped 与历史持平）。
+**验证**：完整 pytest **672 passed / 3 skipped**（650 → +22：observability 10、exception_paths 6、
+stress 1、corpus_benchmark 4，另有 1 项真解析器因缺 PyMuPDF skip，合计 3 skipped 与历史持平）。
 `verify.py` 与数字收据见收尾记录。
 
 ---
@@ -934,9 +941,8 @@ stress 1、corpus_benchmark 3，另有 1 项真解析器因缺 PyMuPDF skip，�
 - [ ] 图表问答目前最多送 3 张给 VLM，可扩展为按问题动态选图
 - [ ] 锚点目前只覆盖 Fig/Table/Eq，尚未覆盖章节号与附录编号（`Sec.4.2` / `App.A`）
 - [ ] 评测集 20 题覆盖有限，需要扩到 50 题才能统计显著的题型差异
-- [ ] **真实万级语料基准**：数据集与下载脚本已就绪，但本机代理 502 拿不到文件；网络恢复后跑
-  `python backend/scripts/fetch_large_corpus.py --limit 12000` 再跑 `corpus_benchmark.py`，
-  在此之前不得把 §6.24 的合成语料数字称为「真实大语料评测」
+- [x] ~~**真实万级语料基准**~~ —— 已完成：hf-mirror 抓 CC BY 4.0 真实语料 12000 篇，
+  隔离跑入库/检索/内存基准并带来源 sha256，见 §6.24 与 `data/corpus_benchmark_real_12000.json`
 
 ---
 
