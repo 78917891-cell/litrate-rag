@@ -9,6 +9,41 @@
   但真实解析/模型依赖仍未齐，**未重跑、未补造新分数**。新增的 Precision@k / MRR@k / Hit@k / Answer Relevancy
   已写入评测脚本与单测，定义见第 4 节；本报告未包含其数值，不代表这些指标为 0。
 
+## 0. 评测集划分（dev / held_out）
+
+20 题全用来调参，等于拿考卷当练习题：每次改完分数都涨，涨的是对这套题的拟合程度，
+不是系统能力。所以评测集按类别分层拆成两份（划分文件 `backend/tests/eval_splits.json`，
+校验脚本 `backend/scripts/check_splits.py`）：
+
+- **dev（12 题）**：调参、看中间指标、做 Bad Case 归因；改完代码在这里验证。
+- **held_out（8 题）**：只在最终验收跑一次；跑前不看逐题结果，跑后**不据此回头改参数**。
+
+| 划分 | 题数 | 分题型 | 题号 |
+| --- | --- | --- | --- |
+| dev（调参用） | 12 | cross_paper 3、figure 3、formula 3、general 3 | G1, G2, G3, F1, F2, F3, M1, M2, M3, X1, X2, X3 |
+| held_out（最终验收用） | 8 | cross_paper 2、figure 2、formula 2、general 2 | G4, G5, F4, F5, M4, M5, X4, X5 |
+
+划分规则：四类各自按题号取前 3 题进 dev、后 2 题进 held_out。**分层**而不是随机抽，
+是为了避免「held_out 恰好没有公式题」这种划分噪声；**按题号**而不打乱，是为了任何人都能
+照着规则手工复现这份划分。`check_splits.py` 负责挡住三种手写 JSON 常犯的错——漏归题、
+一题进两个划分、某类题在某个划分里缺席。这三种错在跑评测时都不会报错，只会让分数悄悄算错。
+
+用法：
+
+```bash
+cd backend
+python scripts/check_splits.py              # 校验划分（覆盖全量 / 无重复 / 分层）
+python scripts/evaluate.py --split dev      # 调参用，改完代码在这里验证
+python scripts/evaluate.py --split held_out # 最终验收，只跑一次
+```
+
+`--split` 不加时仍跑全量 20 题，报告里会标明「不能当最终成绩」。
+
+> **口径提醒**：第 1–3 节的数字是**全量 20 题**的历史跑分，与任何单个划分的分数都不可直接比较。
+> 划分后的分数会随划分难度变化——本机降级环境（hash embedding）单跑 dev 得到
+> `Recall@6 = 0.917`，低于全量 20 题的 1.000，正因为 dev 里集中了公式题与跨论文题。
+> 这类"分数变低"不是退步，是换了考卷；为避免混淆，该次跑分不并入第 1 节指标表。
+
 ## 1. 总体对比
 
 | 指标 | Naive RAG | 改进版 | 变化 |

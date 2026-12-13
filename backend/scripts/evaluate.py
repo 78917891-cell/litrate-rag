@@ -4,6 +4,8 @@
     python scripts/evaluate.py                       # 全量评测，输出到 docs/EVAL_REPORT.md
     python scripts/evaluate.py --top-k 6             # 指定检索深度
     python scripts/evaluate.py --only-category formula
+    python scripts/evaluate.py --split dev           # 只跑 dev 划分（调参用）
+    python scripts/evaluate.py --split held_out      # 最终验收：只在收尾时跑一次
     python scripts/evaluate.py --print-answers       # 打印每题回答，人工抽查
     python scripts/eval_diff.py OLD.md NEW.md        # 对比两份报告，不重跑模型
 
@@ -42,6 +44,16 @@ from app.core.config import load_env_file, reload_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EVAL_SET_PATH = Path(__file__).resolve().parent.parent / "tests" / "eval_set.json"
+
+from scripts.eval_splits import (  # noqa: E402  —— 依赖上面的 sys.path 注入
+    ALL as SPLIT_ALL,
+    SPLIT_CHOICES,
+    SPLIT_LABELS,
+    filter_questions,
+    load_eval_set,
+    load_splits,
+    split_summary,
+)
 
 STOPWORDS = {
     "the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "is", "are", "was",
@@ -371,7 +383,55 @@ def _avg(results: list[QuestionResult], attr: str) -> float:
     return sum(vals) / len(vals) if vals else 0.0
 
 
-def build_report(results: list[QuestionResult], top_k: int, eval_meta: dict) -> str:
+def _split_headline(split: str, splits_doc: dict) -> str:
+    summary = split_summary(splits_doc, load_eval_set()["questions"])
+    if split in ("", None, SPLIT_ALL):
+        total = sum(item["total"] for item in summary.values())
+        return f"全部 {total} 题（未按划分拆开；**不能**当最终成绩，最终成绩用 `--split held_out`）"
+    return f"{SPLIT_LABELS[split]}——{summary[split]['total']} 题"
+
+
+def _split_section(split: str, splits_doc: dict) -> list[str]:
+    """报告开头的划分说明。编号用 0，避免打乱 eval_diff 依赖的「## 1./## 3.」小节序号。"""
+    meta = splits_doc.get("meta") or {}
+    summary = split_summary(splits_doc, load_eval_set()["questions"])
+    lines = [
+        "## 0. 评测集划分（dev / held_out）",
+        "",
+        "20 题全用来调参，等于拿考卷当练习题：每次改完分数都涨，涨的是对这套题的拟合程度。",
+        "因此按类别分层拆成两份——",
+        "",
+        f"- **dev**（{summary['dev']['total']} 题）：调参、看中间指标、做 Bad Case 归因；改完代码在这里验证。",
+        f"- **held_out**（{summary['held_out']['total']} 题）：只在最终验收跑一次；跑前不看逐题结果，跑后不据此回头改参数。",
+        "",
+        f"> {meta.get('notes', '')}",
+        "",
+        "| 划分 | 题数 | 分题型 | 题号 |",
+        "| --- | --- | --- | --- |",
+    ]
+    for name in ("dev", "held_out"):
+        item = summary[name]
+        cats = "、".join(f"{k} {v}" for k, v in sorted(item["by_category"].items()))
+        lines.append(
+            f"| {SPLIT_LABELS[name]} | {item['total']} | {cats} | {', '.join(item['ids'])} |"
+        )
+    label = SPLIT_LABELS.get(split, split)
+    lines += [
+        "",
+        f"**本轮运行：{label}**——下面的总体与逐题指标只对这一个划分成立，不能跨划分比较。",
+        "",
+    ]
+    return lines
+
+
+def build_report(
+    results: list[QuestionResult],
+    top_k: int,
+    eval_meta: dict,
+    split: str = SPLIT_ALL,
+    splits_doc: dict | None = None,
+) -> str:
+    doc = splits_doc if splits_doc is not None else load_splits()
     cats = ["general", "figure", "formula", "cross_paper"]
     cat_names = eval_meta.get("categories", {})
 
@@ -383,7 +443,11 @@ def build_report(results: list[QuestionResult], top_k: int, eval_meta: dict) -> 
         "- 运行环境说明：生成指标受运行模式影响——配置 `LLM_API_KEY` 时为模型生成；",
         "  未配置时答案为证据原文拼装（降级模式），忠实度指标反映的是**证据组装的上限**，",
         "  两种模式的检索指标均真实有效。",
+        f"- 本次运行划分：{_split_headline(split, doc)}",
         "",
+    ]
+    lines += _split_section(split, doc)
+    lines += [
         "## 1. 总体对比",
         "",
         "| 指标 | Naive RAG | 改进版 | 变化 |",
@@ -492,6 +556,10 @@ async def _main() -> int:
     parser = argparse.ArgumentParser(description="Literag 评测运行器")
     parser.add_argument("--top-k", type=int, default=6)
     parser.add_argument("--only-category", default="")
+    parser.add_argument(
+        "--split", default=SPLIT_ALL, choices=list(SPLIT_CHOICES),
+        help="按 dev / held_out 划分跑：dev 调参、held_out 最终验收（默认 all=全量总览，不作最终成绩）",
+    )
     parser.add_argument("--output", default=str(REPO_ROOT / "docs" / "EVAL_REPORT.md"))
     parser.add_argument("--print-answers", action="store_true")
     args = parser.parse_args()
@@ -501,6 +569,13 @@ async def _main() -> int:
     questions = eval_data["questions"]
     if args.only_category:
         questions = [q for q in questions if q["category"] == args.only_category]
+
+    splits_doc = load_splits()
+    if args.split != SPLIT_ALL:
+        questions = filter_questions(questions, args.split, splits_doc)
+        print(f"运行划分：{SPLIT_LABELS[args.split]}（{len(questions)} 题）")
+        if args.split == "held_out":
+            print("提醒：held_out 只用于最终验收。拿它的逐题结果回头调参，这份划分就作废了。")
 
     evaluator = Evaluator(top_k=args.top_k)
     print(f"论文库：{list(evaluator.paper_ids.items())}")
@@ -513,7 +588,10 @@ async def _main() -> int:
             print(f"[{r.qid}] {r.question}")
             print(r.answer[:600])
 
-    report = build_report(results, args.top_k, eval_data.get("meta", {}))
+    report = build_report(
+        results, args.top_k, eval_data.get("meta", {}),
+        split=args.split, splits_doc=splits_doc,
+    )
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(report, encoding="utf-8")
