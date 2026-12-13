@@ -174,9 +174,14 @@ def main(argv: list[str] | None = None) -> int:
         n_docs = 0
         all_chunks: list[Any] = []
         embedder = container.embedder
+        seen_ids: set[str] = set()  # 公开数据集里 id 会重复；不能让基准死在主键冲突上
 
         for row in rows:
-            pid = str(row.get("doc_id") or f"doc-{n_docs}")[:80]
+            raw_id = str(row.get("doc_id") or f"doc-{n_docs}")[:70]
+            pid = raw_id
+            if pid in seen_ids:
+                pid = f"{raw_id}-{n_docs}"
+            seen_ids.add(pid)
             title = str(row.get("title") or "")[:300]
             text = str(row.get("text") or "")
             if not text:
@@ -290,7 +295,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  内存 {report['memory_mb']['baseline']} → {report['memory_mb']['after_index']} MB"
               + ("" if report["memory_mb"]["measured"] else "（当前平台未测）"))
         print(f"  报告：{out}")
-        print("  注意：延迟/吞吐不是质量指标；合成语料不得称为真实大语料评测")
+        if source["kind"] == "synthetic":
+            print("  注意：延迟/吞吐不是质量指标；合成语料不得称为真实大语料评测")
+        else:
+            print("  注意：延迟/吞吐不是质量指标；hash embedding + 内存 Qdrant 不代表生产性能")
         return 0
     finally:
         container.close()

@@ -5,7 +5,9 @@
 来源：Hugging Face `kishormorol/researchscope-papers`
 - 许可：CC BY 4.0（数据集卡片）
 - 文件：data/papers.jsonl（约 34k 篇论文元数据，121 MB）
-- 固定 URL：见 DEFAULT_URL；用 resolve/main 而不是 blob 页面
+- 固定 URL：见 DEFAULT_URL。默认走 hf-mirror.com（HF 官方 resolve 的镜像，
+  同一份文件，只是 CDN 域名）；官方直链在本机代理下 CONNECT 502，镜像可用。
+  需要官方源时传 `--url https://huggingface.co/datasets/.../resolve/main/data/papers.jsonl`
 
 产物：
 - <out>             规范化 JSONL，每行 {"doc_id","title","text","year","venue","authors"}
@@ -29,6 +31,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_URL = (
+    "https://hf-mirror.com/datasets/kishormorol/researchscope-papers/"
+    "resolve/main/data/papers.jsonl?download=true"
+)
+OFFICIAL_URL = (
     "https://huggingface.co/datasets/kishormorol/researchscope-papers/"
     "resolve/main/data/papers.jsonl?download=true"
 )

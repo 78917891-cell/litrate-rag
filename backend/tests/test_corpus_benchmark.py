@@ -64,3 +64,34 @@ def test_benchmark_marks_synthetic_clearly():
     assert report["indexing"]["bm25_documents"] == 200
     assert report["retrieval"]["latency_ms"]["p95"] >= 0
     assert "非质量指标" in proc.stdout or "不是质量指标" in proc.stdout
+
+
+def test_benchmark_survives_duplicate_doc_ids_in_real_data():
+    """公开数据集里 id 会重复；基准不能死在主键冲突上，且不能悄悄丢行。"""
+    folder = Path(tempfile.mkdtemp(prefix="literag-dup-ids-"))
+    corpus = folder / "papers.jsonl"
+    rows = [
+        {"doc_id": "dup-%02d" % (i % 4), "title": f"Paper {i}",
+         "text": f"This is a distinct abstract number {i} about adapters and retrieval."}
+        for i in range(12)
+    ]
+    corpus.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8"
+    )
+    manifest = corpus.with_name(corpus.name + ".manifest.json")
+    manifest.write_text(
+        json.dumps({"dataset": "fixture", "license": "CC BY 4.0", "source_kind": "real_public_dataset"}),
+        encoding="utf-8",
+    )
+    out = folder / "report.json"
+    proc = subprocess.run(
+        [
+            sys.executable, str(SCRIPTS / "corpus_benchmark.py"),
+            "--corpus", str(corpus), "--queries", "2", "--out", str(out),
+        ],
+        cwd=BACKEND, capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["source"]["kind"] == "real_public_dataset"
+    assert report["indexing"]["documents"] == 12
