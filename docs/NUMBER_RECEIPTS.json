@@ -7,14 +7,14 @@
       "file": "README.md",
       "pattern": "单元测试 (\\d+) 个",
       "expected": [
-        "650"
+        "671"
       ],
       "receipt": {
         "kind": "cmd",
         "command": "python -m pytest backend/tests -q -p no:cacheprovider",
         "cwd": ".",
         "expected_exit": 0,
-        "quote": "650 passed"
+        "quote": "671 passed"
       }
     },
     {
@@ -22,14 +22,14 @@
       "file": "docs/申报文档.md",
       "pattern": "(\\d+) 个单元测试",
       "expected": [
-        "650"
+        "671"
       ],
       "receipt": {
         "kind": "cmd",
         "command": "python -m pytest backend/tests -q -p no:cacheprovider",
         "cwd": ".",
         "expected_exit": 0,
-        "quote": "650 passed"
+        "quote": "671 passed"
       }
     },
     {

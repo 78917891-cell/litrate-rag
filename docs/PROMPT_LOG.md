@@ -860,6 +860,63 @@ SPLADE / ColBERT / LTR（要额外模型，降级环境跑不起来）、Dify �
 
 ---
 
+## 6.24 可观测性、异常路径、并发压测与万级语料基准（第 40 轮 · 2026-12-13）
+
+用户点出的短板是「缺并发压测、真实大语料评测、可观测性」，四项全做：异常路径集成测试、
+可观测性埋点、并发压测、万级真实大语料基准。
+
+**1）可观测性底座（`literag.observability.v1`）**
+- 与 devlog 分工：devlog 记 **Prompt / 输出全文**（比赛要求全链路留痕），观测记**机器可聚合事件**
+  （召回条数、精排分阶梯、门控阈值、token、降级、告警）。两者互补，不重复。
+- 三条硬约束：观测写失败**一律吞掉**不影响回答；密钥用 `logging._mask_value` 同款规则打码；
+  告警只写事件**不改业务行为**（避免「打开监控导致结果变了」）。
+- `ContextVar` 按请求绑定事件桶 / token 累加器。`BaseHTTPMiddleware` 会把下游放进新 task，
+  但绑定发生在 `call_next` 之前且绑定的是**可变对象**，下游 append / 累加对同一对象生效，
+  `finally` 能完整取回；响应头回 `X-Observability-Event-Count`，便于现场确认埋点是否生效。
+- 聚合口径：端到端 p95 **只取 `request` 事件**，检索 p95 **只取 `retrieval` 事件**，不能把所有带
+  `elapsed_ms` 的事件混算——那会把「阶段耗时」当「请求耗时」。
+- `cli obs-report` 输出报告；实测空库时正常打印 0 事件报告，不报错。
+
+**2）异常路径集成测试**（`tests/test_exception_paths.py`，6 passed / 1 skipped）
+- 加密 / 损坏 PDF：上传 202 → 手动驱动入库 → 论文落 `failed`，消息里要有「去除密码」这类可操作提示；
+  真解析器那条用 `pytest.importorskip("fitz")`，本环境没装 PyMuPDF 就跳过，不为了凑绿数字造假。
+- LLM 超时 / 429 / 401：统一降级为**证据摘录**，响应如实标 `degraded=true` 且 `degraded_reason` 带异常类型，
+  断言 `llm_generate_failed` 降级事件存在；不能返回 500，也不能假装模型生成。
+- 向量库不可用：dense 路失败被观测到（`vector_ok=false`），BM25 路仍给出证据；
+  降级事件 `reason=vector_recall_failed / fallback=bm25_only`。
+- 全部用容器实例注入 stub，monkeypatch 自动还原，不碰线上 `data/`。
+
+**3）并发压测**（`backend/scripts/stress_test.py`，非验收指标）
+- 作业方式：直接并发调 `GenerationService.answer`，每个 worker 自己 bind request_id / 事件桶 /
+  token 累加器，专门验证**高并发下请求间不串味**。
+- 24 请求 / 并发 6 / chaos 0.25 实测：0 失败，35.24 rps，p50 363ms / p95 648ms；
+  重试探针 24/24 成功（前两次 429、第三次成功，并发退避不串扰）；
+  注入 6 条只观测到 3 条 degraded（另 3 条走免检索/拒答，根本没调模型），
+  **越界降级 0 / 事件串扰 0 / token 串扰 0**。
+- 判据刻意写成「没注入的请求不能被污染」的集合差，而不是「注入数 == 降级数」：
+  后者会被免检索分支误报红。
+- **请求级限流没有实现**，报告里如实写 `request_level_limiter: false`；
+  上游 429 由适配器指数退避 + 生成侧降级处理。不拿「没崩」冒充「限流生效」。
+- `tests/test_stress_test.py` 小样本跑通并锁住报告口径。
+
+**4）万级语料基准（真实数据这一项未完成，见下）**
+- 已定位公开数据集：`kishormorol/researchscope-papers`，**CC BY 4.0**，`data/papers.jsonl` 约 34k 篇 / 121 MB。
+  `fetch_large_corpus.py` 实现流式下载 + 字段归一 + sha256 清单，`--local-raw` 支持手动下载后离线规范化。
+- 本机出口被代理挡住：`httpx` 报 `ProxyError: 502 Bad Gateway`，`WebFetch` 报
+  `local fallback disabled`。因此**没有拿到真实语料**，也没有编造 manifest。
+- 为不让代码路径空转，用 `--synthetic 10000` 做了链路压测（报告里明确标 `synthetic`，
+  并写了「不得称为真实大语料评测」）：10000 篇 / 20000 块入库，两次实测 24.29s 与 85.64s
+  （机器负载差 3.5 倍，单次运行不作性能结论）；BM25 重建 10000 文档 / 1.43s；
+  检索 p50 2145.5ms（第一次）与 6355.7ms（第二次）；进程工作集 49.3 → 892.3 MB。
+  **这个数字说明 20k 块规模下内存占用明显，但不代表 BGE/Milvus 的生产性能，也不是质量指标。**
+- `tests/test_corpus_benchmark.py` 锁住来源标注与报告 schema，防止以后把合成语料写进真实评测。
+
+**验证**：完整 pytest **671 passed / 3 skipped**（650 → 本轮 +21：observability 10、exception_paths 6、
+stress 1、corpus_benchmark 3，另有 1 项真解析器因缺 PyMuPDF skip，合计 3 skipped 与历史持平）。
+`verify.py` 与数字收据见收尾记录。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）
@@ -877,6 +934,9 @@ SPLADE / ColBERT / LTR（要额外模型，降级环境跑不起来）、Dify �
 - [ ] 图表问答目前最多送 3 张给 VLM，可扩展为按问题动态选图
 - [ ] 锚点目前只覆盖 Fig/Table/Eq，尚未覆盖章节号与附录编号（`Sec.4.2` / `App.A`）
 - [ ] 评测集 20 题覆盖有限，需要扩到 50 题才能统计显著的题型差异
+- [ ] **真实万级语料基准**：数据集与下载脚本已就绪，但本机代理 502 拿不到文件；网络恢复后跑
+  `python backend/scripts/fetch_large_corpus.py --limit 12000` 再跑 `corpus_benchmark.py`，
+  在此之前不得把 §6.24 的合成语料数字称为「真实大语料评测」
 
 ---
 
