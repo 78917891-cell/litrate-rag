@@ -20,11 +20,15 @@ QUESTION_HEADER = [
 ]
 
 
-def _report_text(top_k: int, overall_rows, question_rows) -> str:
+def _report_text(top_k: int, overall_rows, question_rows, fingerprint: str | None = None) -> str:
     lines = [
         "# Literag 评测报告（Naive RAG vs 改进版）",
         "",
         f"- 检索深度：k={top_k}",
+    ]
+    if fingerprint is not None:
+        lines.append(f"- 检索配置指纹：literag.retrieval_config.v1 {fingerprint}（profile=默认；43 项参数）")
+    lines += [
         "",
         "## 1. 总体对比",
         "",
@@ -190,3 +194,49 @@ def test_invalid_threshold_is_rejected(tmp_path):
 
     with pytest.raises(SystemExit):
         run([str(old), str(new), "--threshold", "-1"])
+
+
+# ------------------------------------------------------------------ 口径指纹
+def test_parse_reads_config_fingerprint(tmp_path):
+    path = _write(
+        tmp_path / "new.md",
+        _report_text(6, [("Recall@6", "0.8", "0.9", "+12.5%")], [], fingerprint="186361f2fe07bb0d"),
+    )
+    report = parse_eval_report(path)
+    assert report.fingerprint == {"schema": "literag.retrieval_config.v1", "hash": "186361f2fe07bb0d"}
+    assert report.fingerprint_hash == "186361f2fe07bb0d"
+
+
+def test_parse_of_old_report_has_no_fingerprint(tmp_path):
+    """旧报告没有这一行——必须解析成 None，而不是猜一个值。"""
+    path = _write(tmp_path / "old.md", _report_text(6, [("Recall@6", "0.8", "0.9", "+12.5%")], []))
+    assert parse_eval_report(path).fingerprint is None
+    assert parse_eval_report(path).fingerprint_hash == ""
+
+
+def test_diff_says_same_when_fingerprints_match(tmp_path):
+    old = _write(tmp_path / "old.md", _report_text(6, [("Recall@6", "0.8", "0.9", "+1%")], [], fingerprint="aaaa11112222"))
+    new = _write(tmp_path / "new.md", _report_text(6, [("Recall@6", "0.8", "0.9", "+1%")], [], fingerprint="aaaa11112222"))
+    comparison = compare_reports(parse_eval_report(old), parse_eval_report(new))
+    assert comparison.fingerprint_verdict == "same"
+    text = build_diff_report(parse_eval_report(old), parse_eval_report(new), comparison, 0.005)
+    assert "一致（aaaa11112222）" in text
+
+
+def test_diff_warns_when_fingerprints_differ(tmp_path):
+    old = _write(tmp_path / "old.md", _report_text(6, [("Recall@6", "0.8", "0.9", "+1%")], [], fingerprint="aaaa11112222"))
+    new = _write(tmp_path / "new.md", _report_text(6, [("Recall@6", "0.8", "0.9", "+1%")], [], fingerprint="bbbb33334444"))
+    comparison = compare_reports(parse_eval_report(old), parse_eval_report(new))
+    assert comparison.fingerprint_verdict == "differ"
+    text = build_diff_report(parse_eval_report(old), parse_eval_report(new), comparison, 0.005)
+    assert "检索配置指纹不同" in text
+    assert "不可直接当作能力提升/退步" in text
+
+
+def test_diff_notes_missing_fingerprint_as_unknown(tmp_path):
+    old = _write(tmp_path / "old.md", _report_text(6, [("Recall@6", "0.8", "0.9", "+1%")], []))
+    new = _write(tmp_path / "new.md", _report_text(6, [("Recall@6", "0.8", "0.9", "+1%")], [], fingerprint="bbbb33334444"))
+    comparison = compare_reports(parse_eval_report(old), parse_eval_report(new))
+    assert comparison.fingerprint_verdict == "unknown"
+    text = build_diff_report(parse_eval_report(old), parse_eval_report(new), comparison, 0.005)
+    assert "缺少检索配置指纹" in text

@@ -1,0 +1,41 @@
+{
+  "schema": "literag.retrieval_gate.v1",
+  "meta": {
+    "notes": "检索质量门禁阈值：只看检索，不看生成。判定用 `python backend/scripts/retrieval_gate.py`。阈值按划分分开设——dev 与 held_out 题目不同，用同一套阈值要么给 held_out 放水、要么误杀。",
+    "how_to_update": "先跑 `--json` 拿实测值，确认下降是能力变化而不是环境抖动（stub embedder / 空库会让指标整体塌），再把阈值调到实测值下方留 2~3 个点余量，最后重新生成基线。",
+    "measured_on": "本地 stub 环境（无 LLM_API_KEY、无真实 reranker），k=6，配置指纹 186361f2fe07",
+    "measured": {
+      "all": {"retrieval_recall": 0.925, "hit_at_k": 1.0, "mrr_at_k": 0.775, "ndcg_at_k": 0.7956, "precision_at_k": 0.1959, "abstain_rate": 0.0},
+      "dev": {"retrieval_recall": 0.9167, "hit_at_k": 1.0, "mrr_at_k": 0.7778, "ndcg_at_k": 0.8004, "precision_at_k": 0.2014, "abstain_rate": 0.0},
+      "held_out": {"retrieval_recall": 0.9375, "hit_at_k": 1.0, "mrr_at_k": 0.7708, "ndcg_at_k": 0.7883, "precision_at_k": 0.1875, "abstain_rate": 0.0}
+    },
+    "why_hit_is_1": "hit@k 是「top-k 里至少命中一条期望证据」的二值指标，实测 20/20 全中。它设成 1.0 不是苛刻，而是这条掉了就等于整题检索彻底漏了——没有「稍微漏一点」的余地。检索链路确定、无采样，同环境可复现。",
+    "why_precision_is_low": "k=6 而每题期望定位器通常只有 1~2 个，precision 的上限天然就是 1/6≈0.17~0.33。它是「别把不相关的也捞进来」的尺子，阈值按实测定，不与其他指标横比。"
+  },
+  "default": {
+    "retrieval_recall": 0.85,
+    "hit_at_k": 1.0,
+    "mrr_at_k": 0.7,
+    "ndcg_at_k": 0.72,
+    "precision_at_k": 0.15,
+    "max_abstain_rate": 0.1
+  },
+  "splits": {
+    "dev": {
+      "retrieval_recall": 0.85,
+      "hit_at_k": 1.0,
+      "mrr_at_k": 0.72,
+      "ndcg_at_k": 0.74,
+      "precision_at_k": 0.15,
+      "max_abstain_rate": 0.1
+    },
+    "held_out": {
+      "retrieval_recall": 0.87,
+      "hit_at_k": 1.0,
+      "mrr_at_k": 0.7,
+      "ndcg_at_k": 0.72,
+      "precision_at_k": 0.14,
+      "max_abstain_rate": 0.1
+    }
+  }
+}

@@ -383,6 +383,16 @@ def _avg(results: list[QuestionResult], attr: str) -> float:
     return sum(vals) / len(vals) if vals else 0.0
 
 
+def _fingerprint_line(fingerprint: dict | None) -> str:
+    """报告里的指纹行。格式固定，eval-diff 靠正则读它，改格式要同步改 eval_diff。"""
+    if not fingerprint or not fingerprint.get("hash"):
+        return "检索配置指纹：未记录（本报告由旧版本脚本生成，eval-diff 无法判断口径一致性）"
+    schema = fingerprint.get("schema", "")
+    profile = fingerprint.get("profile") or "默认"
+    count = fingerprint.get("param_count", 0)
+    return f"检索配置指纹：{schema} {fingerprint['hash']}（profile={profile}；{count} 项参数）"
+
+
 def _split_headline(split: str, splits_doc: dict) -> str:
     summary = split_summary(splits_doc, load_eval_set()["questions"])
     if split in ("", None, SPLIT_ALL):
@@ -430,6 +440,7 @@ def build_report(
     eval_meta: dict,
     split: str = SPLIT_ALL,
     splits_doc: dict | None = None,
+    fingerprint: dict | None = None,
 ) -> str:
     doc = splits_doc if splits_doc is not None else load_splits()
     cats = ["general", "figure", "formula", "cross_paper"]
@@ -440,6 +451,8 @@ def build_report(
         "",
         f"- 评测集：{eval_meta.get('name')} v{eval_meta.get('version')}（{len(results)} 题）",
         f"- 检索深度：k={top_k}",
+        # 配置指纹：没有这一行，「两份报告能不能比」就只能靠猜（eval-diff 会读这一行）
+        f"- {_fingerprint_line(fingerprint)}",
         "- 运行环境说明：生成指标受运行模式影响——配置 `LLM_API_KEY` 时为模型生成；",
         "  未配置时答案为证据原文拼装（降级模式），忠实度指标反映的是**证据组装的上限**，",
         "  两种模式的检索指标均真实有效。",
@@ -580,6 +593,10 @@ async def _main() -> int:
     evaluator = Evaluator(top_k=args.top_k)
     print(f"论文库：{list(evaluator.paper_ids.items())}")
     results = await evaluator.run(questions)
+    # 指纹必须在关容器前算：它读的是本次真正生效的 settings
+    from app.core.fingerprint import build_config_fingerprint
+
+    fingerprint = build_config_fingerprint(evaluator.c.settings)
     evaluator.c.close()
 
     if args.print_answers:
@@ -590,7 +607,7 @@ async def _main() -> int:
 
     report = build_report(
         results, args.top_k, eval_data.get("meta", {}),
-        split=args.split, splits_doc=splits_doc,
+        split=args.split, splits_doc=splits_doc, fingerprint=fingerprint,
     )
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)

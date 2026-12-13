@@ -157,6 +157,10 @@ class Settings(BaseSettings):
     # 证据来源标记：给每条证据/引用标 source_kind 与 used_images，
     # 让「这条结论是看图得出的还是读正文得出的」在响应与前端可查。
     EVIDENCE_SOURCE_TAGGING_ENABLED: bool = True
+    # 证据胶囊（借鉴 ragvia）：把一次回答的证据固化成带 hash 的可审计对象。
+    # PERSIST 为真时落盘到 DATA_DIR/capsules/，同内容不会重复写（id 由内容指纹派生）。
+    EVIDENCE_CAPSULE_ENABLED: bool = True
+    EVIDENCE_CAPSULE_PERSIST: bool = True
     # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
     CACHE_ENABLED: bool = True
 
@@ -275,6 +279,11 @@ class Settings(BaseSettings):
     def devlog_dir(self) -> Path:
         return self.DATA_DIR / "devlogs"
 
+    @property
+    def capsule_dir(self) -> Path:
+        """证据胶囊落盘目录（运行时生成物，随 data/ 一起忽略）。"""
+        return self.DATA_DIR / "capsules"
+
     def ensure_dirs(self) -> None:
         for p in (
             self.DATA_DIR,
@@ -284,6 +293,7 @@ class Settings(BaseSettings):
             self.db_path.parent,
             self.qdrant_path,
             self.devlog_dir,
+            self.capsule_dir,
         ):
             p.mkdir(parents=True, exist_ok=True)
 

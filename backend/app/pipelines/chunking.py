@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 from app.domain.entities import Chunk, Element, ElementType
 
@@ -35,6 +36,44 @@ MAX_PARENT_CHARS = 2400
 # 小节内相邻子块保留末句 overlap（按字符约 15%），防止 "As shown in Fig.3 ..." 这类句子被分块边界切断
 CHILD_OVERLAP_CHARS = int(MAX_CHILD_CHARS * 0.15)
 SENT_SPLIT_RE = re.compile(r"(?<=[.!?。！？；;])\s+")
+
+
+@dataclass(frozen=True)
+class ChunkParams:
+    """分块参数。默认值**就是**当前生效值——改默认等于改所有人的索引，务必克制。
+
+    参数化不是为了调着玩：切块预览要让「同一篇论文试不同参数」可比较（借鉴 ragvia），
+    而预览必须跑**真实切块器**，不能另写一套近似实现——否则预览说好的参数入库后不一样。
+    """
+
+    child_chars: int = MAX_CHILD_CHARS
+    child_overlap: int = CHILD_OVERLAP_CHARS
+    parent_chars: int = MAX_PARENT_CHARS
+
+    def __post_init__(self) -> None:
+        """构造时就把参数夹到合法区间。
+
+        刻意不等到 `build_chunks` 里再悄悄夹：切块预览会把 params 原样打印出来，
+        如果夹紧发生在下游，预览显示的就是一组「没真正生效」的数字，
+        等于让人照着假参数做决策。
+        """
+        child = max(60, int(self.child_chars))
+        parent = max(child, int(self.parent_chars))
+        # overlap 不能逼近块长：否则 flush 之后 buffer 只剩「一整个块长」的尾巴，
+        # 下一轮立刻又超限、再 flush，原地打转。上限压到半个块长。
+        overlap = max(0, min(int(self.child_overlap), child // 2))
+        object.__setattr__(self, "child_chars", child)
+        object.__setattr__(self, "parent_chars", parent)
+        object.__setattr__(self, "child_overlap", overlap)
+
+    def describe(self) -> str:
+        return (
+            f"child_chars={self.child_chars} / child_overlap={self.child_overlap}"
+            f" / parent_chars={self.parent_chars}"
+        )
+
+
+DEFAULT_CHUNK_PARAMS = ChunkParams()
 
 # 公式符号词典：把希腊字母/数学符号翻成可检索的英文与中文词。
 # 没有它，纯符号公式块在中英文分词下都产生不了 token，等于检索不可达
@@ -114,17 +153,17 @@ def _extract_anchors(text: str) -> list[str]:
     return res
 
 
-def _tail_overlap(buffer: list[str]) -> str:
+def _tail_overlap(buffer: list[str], overlap_chars: int = CHILD_OVERLAP_CHARS) -> str:
     """取子块末句作为与下一块的 overlap 内容（约 15% 字符上限）。
 
     超长单句则取尾部若干字符，避免把"As shown in Fig.3 ..."这类跨块句子拦腰切断。
     """
-    if not buffer:
+    if not buffer or overlap_chars <= 0:
         return ""
     last = buffer[-1]
-    if len(last) <= CHILD_OVERLAP_CHARS:
+    if len(last) <= overlap_chars:
         return last
-    return last[-CHILD_OVERLAP_CHARS:]
+    return last[-overlap_chars:]
 
 
 def _context_header(title: str, section_path: str) -> str:
@@ -153,7 +192,13 @@ def _with_index_header(text: str, *, title: str, section_path: str) -> str:
     return f"{header}\n{body}" if body else header
 
 
-def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> list[Chunk]:
+def build_chunks(
+    elements: list[Element],
+    paper_id: str,
+    title: str = "",
+    params: ChunkParams | None = None,
+) -> list[Chunk]:
+    p = params or DEFAULT_CHUNK_PARAMS
     chunks: list[Chunk] = []
     seq = 0
 
@@ -171,16 +216,17 @@ def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> lis
         seq += 1
         parent_id = f"{paper_id}-p{seq}"
         parent_text = _join([_indexable(el) for el in group])
+        parent_body = parent_text[: p.parent_chars]
         parent = Chunk(
             chunk_id=parent_id,
             paper_id=paper_id,
-            text=parent_text[:MAX_PARENT_CHARS],
+            text=parent_body,
             role="parent",
             indexed=False,
             section_path=section_path,
             page=group[0].page,
             element_type=ElementType.text,
-            token_estimate=estimate_tokens(parent_text[:MAX_PARENT_CHARS]),
+            token_estimate=estimate_tokens(parent_body),
         )
         chunks.append(parent)
 
@@ -218,7 +264,7 @@ def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> lis
                 )
             )
             # 与下一块的 overlap：把末句带入下一块开头，避免句子在分块边界被拦腰截断
-            tail = _tail_overlap(buffer)
+            tail = _tail_overlap(buffer, p.child_overlap)
             buffer, buffer_len = ([tail] if tail else []), (len(tail) if tail else 0)
 
         for el in group:
@@ -257,7 +303,7 @@ def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> lis
                 )
                 continue
 
-            for sent in _split_sentences(el.text):
+            for sent in _split_sentences(el.text, p.child_chars):
                 sent = sent.strip()
                 if not sent:
                     continue
@@ -265,7 +311,7 @@ def build_chunks(elements: list[Element], paper_id: str, title: str = "") -> lis
                 buffer_page = el.page
                 buffer_el = el.element_id
                 buffer_len += len(sent)
-                if buffer_len >= MAX_CHILD_CHARS:
+                if buffer_len >= p.child_chars:
                     flush()
         flush()
 
@@ -309,22 +355,22 @@ def _join(parts: list[str]) -> str:
     return "\n".join(out)
 
 
-def _split_sentences(text: str) -> list[str]:
-    if len(text) <= MAX_CHILD_CHARS:
+def _split_sentences(text: str, max_chars: int = MAX_CHILD_CHARS) -> list[str]:
+    if len(text) <= max_chars:
         return [text]
     pieces = SENT_SPLIT_RE.split(text)
     merged: list[str] = []
     cur = ""
     for piece in pieces:
-        if len(cur) + len(piece) <= MAX_CHILD_CHARS:
+        if len(cur) + len(piece) <= max_chars:
             cur = f"{cur} {piece}".strip()
         else:
             if cur:
                 merged.append(cur)
             # 超长单句再按长度硬切（兜底，避免超长块）
-            while len(piece) > MAX_CHILD_CHARS:
-                merged.append(piece[:MAX_CHILD_CHARS])
-                piece = piece[MAX_CHILD_CHARS:]
+            while len(piece) > max_chars:
+                merged.append(piece[:max_chars])
+                piece = piece[max_chars:]
             cur = piece
     if cur:
         merged.append(cur)
@@ -337,4 +383,12 @@ def estimate_tokens(text: str) -> int:
     return int(cjk / 1.5 + other / 4) + 1
 
 
-__all__ = ["build_chunks", "estimate_tokens"]
+__all__ = [
+    "build_chunks",
+    "estimate_tokens",
+    "ChunkParams",
+    "DEFAULT_CHUNK_PARAMS",
+    "MAX_CHILD_CHARS",
+    "CHILD_OVERLAP_CHARS",
+    "MAX_PARENT_CHARS",
+]

@@ -25,6 +25,8 @@ from pathlib import Path
 NUMBER_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 AT_K_RE = re.compile(r"@\d+")
 TOP_K_RE = re.compile(r"检索深度[：:]\s*k=(\d+)")
+# 指纹行格式由 evaluate.py 的 `_fingerprint_line` 产出；旧报告没有这一行，解析为 None
+FINGERPRINT_RE = re.compile(r"检索配置指纹[：:]\s*(\S+)\s+([0-9a-fA-F]{8,})")
 
 # 逐题明细表列名兼容新旧报告：老报告没有「切题率」，新报告有。
 QUESTION_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -62,6 +64,12 @@ class EvalReport:
     top_k: int | None
     overall: dict[tuple[str, str], float]
     questions: dict[str, QuestionRow]
+    # 检索配置指纹（schema + hash）。旧报告没有这一行时为 None
+    fingerprint: dict[str, str] | None = None
+
+    @property
+    def fingerprint_hash(self) -> str:
+        return (self.fingerprint or {}).get("hash", "")
 
 
 @dataclass(frozen=True)
@@ -97,6 +105,17 @@ class Comparison:
     removed_questions: list[str]
     top_k_before: int | None
     top_k_after: int | None
+    fingerprint_before: dict[str, str] | None = None
+    fingerprint_after: dict[str, str] | None = None
+
+    @property
+    def fingerprint_verdict(self) -> str:
+        """三态：same / differ / unknown。unknown 包含「两份都缺」与「只缺一份」。"""
+        before = (self.fingerprint_before or {}).get("hash", "")
+        after = (self.fingerprint_after or {}).get("hash", "")
+        if not before or not after:
+            return "unknown"
+        return "same" if before == after else "differ"
 
 
 # ------------------------------------------------------------------ Markdown 解析
@@ -144,6 +163,10 @@ def parse_eval_report(path: str | Path) -> EvalReport:
     text = file_path.read_text(encoding="utf-8")
     top_match = TOP_K_RE.search(text)
     top_k = int(top_match.group(1)) if top_match else None
+    fp_match = FINGERPRINT_RE.search(text)
+    fingerprint = (
+        {"schema": fp_match.group(1), "hash": fp_match.group(2)} if fp_match else None
+    )
 
     overall: dict[tuple[str, str], float] = {}
     overall_rows = _table_rows(_section_lines(text, "1."))
@@ -182,7 +205,9 @@ def parse_eval_report(path: str | Path) -> EvalReport:
                 metrics[key] = value
         questions[qid] = QuestionRow(qid=qid, category=category, metrics=metrics)
 
-    return EvalReport(path=file_path, top_k=top_k, overall=overall, questions=questions)
+    return EvalReport(
+        path=file_path, top_k=top_k, overall=overall, questions=questions, fingerprint=fingerprint
+    )
 
 
 # ------------------------------------------------------------------ 对比
@@ -239,6 +264,8 @@ def compare_reports(
         removed_questions=removed_questions,
         top_k_before=before.top_k,
         top_k_after=after.top_k,
+        fingerprint_before=before.fingerprint,
+        fingerprint_after=after.fingerprint,
     )
 
 
@@ -279,6 +306,22 @@ def build_diff_report(
     ]
     if comparison.top_k_before != comparison.top_k_after:
         lines.append("- 警告：两次评测的 k 不同；指标名已归一化为 @k，但绝对数值不完全可比。")
+    # 口径检查放在最前：两份报告用的根本不是一套检索参数时，后面每个数字的差异都不可信
+    verdict = comparison.fingerprint_verdict
+    fp_before = (comparison.fingerprint_before or {}).get("hash", "")
+    fp_after = (comparison.fingerprint_after or {}).get("hash", "")
+    if verdict == "same":
+        lines.append(f"- 检索配置指纹：一致（{fp_before}），两份报告同一口径，Δ 可直接采信。")
+    elif verdict == "differ":
+        lines.append(
+            f"- **警告：检索配置指纹不同（{fp_before} → {fp_after}）**；"
+            "下面的 Δ 里混着「参数变了」与「代码变了」两种原因，不可直接当作能力提升/退步。"
+        )
+    else:
+        lines.append(
+            "- 注意：报告缺少检索配置指纹（旧版脚本生成或手工编辑过），"
+            "无法判断两次运行是否同一口径；Δ 仅作参考。"
+        )
 
     lines += [
         "",

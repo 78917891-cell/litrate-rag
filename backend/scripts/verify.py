@@ -24,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND = REPO_ROOT / "backend"
 FRONTEND = REPO_ROOT / "frontend"
 EVAL_REPORT = REPO_ROOT / "docs" / "EVAL_REPORT.md"
+RETRIEVAL_BASELINE = REPO_ROOT / "docs" / "RETRIEVAL_BASELINE.json"
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -86,6 +87,21 @@ def build_steps() -> list[Step]:
             ],
             cwd=REPO_ROOT,
         ),
+        # 检索质量门禁：只跑检索、不生成，几十秒即可判定「召回有没有塌」。
+        # 用 held_out + 基线对比：这是验收口径，且能挡住「改完代码分数悄悄掉了」。
+        Step(
+            key="retrieval-gate",
+            name="检索质量门禁（held_out）",
+            cmd=[
+                sys.executable,
+                str(BACKEND / "scripts" / "retrieval_gate.py"),
+                "--split",
+                "held_out",
+                "--baseline",
+                str(RETRIEVAL_BASELINE),
+            ],
+            cwd=BACKEND,
+        ),
     ]
 
 
@@ -108,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Literag 一键验收")
     parser.add_argument(
         "--only",
-        help="只跑指定阶段，逗号分隔：pytest,tsc,cli,eval-diff",
+        help="只跑指定阶段，逗号分隔：pytest,tsc,cli,eval-diff,retrieval-gate",
     )
     args = parser.parse_args(argv)
 

@@ -112,6 +112,7 @@ class RetrievalTrace(BaseModel):
     retrieval_mode: str = "thinking"  # QUICK / THINKING 检索档位（OpenViking 思路）
     l0_route: dict = Field(default_factory=dict)  # L0 摘要前置路由结果
     profile: dict = Field(default_factory=dict)  # 生效的命名配置预设（high_quality/fast/debug）
+    config_fingerprint: dict = Field(default_factory=dict)  # 生效检索参数的稳定指纹（口径可比性判据）
     candidates: list[TraceCandidate] = Field(default_factory=list)
 
 
@@ -133,6 +134,8 @@ class ChatResponse(BaseModel):
     rcs: dict = Field(default_factory=dict)  # RCS 语境化摘要：逐块打分、cutoff 筛选、最终来源数
     source_tags: dict = Field(default_factory=dict)  # 证据来源标记统计（看图 / 图注 / 正文）
     profile: dict = Field(default_factory=dict)  # 本次回答生效的配置预设及参数
+    config_fingerprint: dict = Field(default_factory=dict)  # 本次回答的检索配置指纹
+    evidence_capsule: dict = Field(default_factory=dict)  # 证据胶囊摘要（完整胶囊落盘可校验）
     citation_check: dict = Field(default_factory=dict)  # 引用逐字校验结果
     faithfulness: dict = Field(default_factory=dict)  # 生成后忠实度自检（Self-RAG）
     reflexion: dict = Field(default_factory=dict)  # 答案层反思结果

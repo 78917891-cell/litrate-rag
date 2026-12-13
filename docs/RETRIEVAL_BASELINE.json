@@ -1,0 +1,85 @@
+{
+  "schema": "literag.retrieval_gate.v1",
+  "split": "held_out",
+  "top_k": 6,
+  "generated_at": "2026-12-13T06:32:05+00:00",
+  "metrics": {
+    "retrieval_recall": 0.9375,
+    "hit_at_k": 1.0,
+    "mrr_at_k": 0.7708,
+    "ndcg_at_k": 0.7883,
+    "precision_at_k": 0.1875,
+    "abstain_rate": 0.0
+  },
+  "info": {
+    "low_confidence_rate": 0.0,
+    "avg_evidence": 6.0
+  },
+  "questions": 8,
+  "config_fingerprint": {
+    "schema": "literag.retrieval_config.v1",
+    "hash": "186361f2fe07bb0d",
+    "components": {
+      "retrieval": "b5da3ec115e8",
+      "evidence": "a05d46d6c194",
+      "generation": "d2da427cf5a2",
+      "models": "52c0b3ab054f"
+    },
+    "effective_config": {
+      "retrieval": {
+        "TOP_K_DENSE": 30,
+        "TOP_K_SPARSE": 30,
+        "RRF_K": 60,
+        "RERANK_TOP_K": 6,
+        "EVIDENCE_CONFIDENCE_GATE": 0.1,
+        "ADAPTIVE_RECALL_ENABLED": true,
+        "ADAPTIVE_RECALL_MIN_EVIDENCE": 2,
+        "ADAPTIVE_RECALL_SCORE_THRESHOLD": 0.2,
+        "ADAPTIVE_RECALL_DEPTH_FACTOR": 2,
+        "MAXSIM_RERANK_ENABLED": true,
+        "MAXSIM_BLEND_WEIGHT": 0.15,
+        "RETRIEVAL_MODE_ENABLED": true,
+        "RETRIEVAL_QUICK_DEPTH_FACTOR": 2,
+        "L0_ROUTING_ENABLED": true,
+        "L0_ROUTING_MAX_KEEP": 4,
+        "HYDE_ENABLED": true,
+        "FEEDBACK_SIGNAL_ENABLED": true,
+        "FEEDBACK_SIGNAL_WINDOW_DAYS": 30,
+        "FEEDBACK_SIGNAL_MIN_SUPPORT": 2,
+        "FEEDBACK_SIGNAL_MAX_TERMS": 3
+      },
+      "evidence": {
+        "EVIDENCE_TOKEN_BUDGET": 3200,
+        "CONTEXT_COMPRESSION_ENABLED": true,
+        "CONTEXT_COMPRESSION_MAX_SENTENCES": 6,
+        "EVIDENCE_GRADING_ENABLED": true,
+        "REFUSAL_GATE_ENABLED": true,
+        "CONTEXTUAL_SUMMARY_ENABLED": true,
+        "CONTEXTUAL_SUMMARY_MAX_SENTENCES": 2,
+        "EVIDENCE_RELEVANCE_CUTOFF": 1.0,
+        "ANSWER_MAX_SOURCES": 6,
+        "EVIDENCE_SOURCE_TAGGING_ENABLED": true,
+        "MAX_VLM_FIGURES_PER_ANSWER": 5
+      },
+      "generation": {
+        "AGENTIC_SUFFICIENCY_ENABLED": true,
+        "FAITHFULNESS_CHECK_ENABLED": true,
+        "REFLEXION_ENABLED": true,
+        "CLAIM_CHECK_ENABLED": true,
+        "TYPED_ANSWER_ENABLED": true,
+        "NO_RETRIEVE_ENABLED": true
+      },
+      "models": {
+        "EMBED_MODEL": "BAAI/bge-m3",
+        "EMBED_DIM": 1024,
+        "RERANK_PROVIDER": "auto",
+        "RERANK_MODEL": "BAAI/bge-reranker-v2-m3",
+        "LLM_MODEL": "qwen-plus",
+        "VLM_MODEL": "qwen2.5-vl-72b-instruct"
+      }
+    },
+    "profile": "",
+    "param_count": 43
+  },
+  "notes": "门禁基线：检索-only 指标，用于 CI 防回归。改动检索参数后需重新生成并复审。"
+}

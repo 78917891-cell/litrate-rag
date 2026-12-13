@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, field
 
 from app.core.logging import get_logger
+from app.core.fingerprint import build_config_fingerprint, short_line as fingerprint_line
 from app.core.profiles import profile_report
 from app.domain.entities import Element, ElementType
 from app.pipelines.agentic import (
@@ -19,6 +20,15 @@ from app.pipelines.agentic import (
 from app.pipelines.citation_check import validate_citations
 from app.pipelines.chunking import estimate_tokens
 from app.pipelines.context_compression import compress_blocks
+from app.pipelines.evidence_capsule import (
+    CAPSULE_SCHEMA,
+    build_capsule,
+    capsule_path,
+    load_capsule,
+    save_capsule,
+    summary_line as capsule_summary,
+    verify_capsule,
+)
 from app.pipelines.contextual_summary import (
     CONTEXTUAL_SUMMARY_VERSION,
     select_summaries,
@@ -161,6 +171,16 @@ class GenerationService:
         self.c = container
         self.retrieval = RetrievalService(container)
         self._element_cache: dict[str, dict[str, Element]] = {}
+        # 配置指纹在进程内算一次即可：settings 在同一容器生命周期里不变，
+        # 每请求重算是纯浪费（43 项 json + sha256 虽然只有几十微秒，但没必要）
+        self._fingerprint: dict | None = None
+
+    @property
+    def config_fingerprint(self) -> dict:
+        """当前生效检索参数的稳定指纹。口径可比性的唯一判据。"""
+        if self._fingerprint is None:
+            self._fingerprint = build_config_fingerprint(self.c.settings)
+        return self._fingerprint
 
     def _compress_context(
         self, blocks: list[str], query: str, stages: list[StageInfo]
@@ -402,6 +422,7 @@ class GenerationService:
             retrieval_mode=getattr(outcome, "retrieval_mode", "thinking"),
             l0_route=getattr(outcome, "l0_route", {}),
             profile=profile_report(self.c.settings),
+            config_fingerprint=self.config_fingerprint,
             candidates=candidates,
         )
 
@@ -1047,6 +1068,8 @@ class GenerationService:
         )
         claims_result = self._check_claims(text, prepared, prepared.stages)
         fields_result = self._build_answer_fields(req, text, prepared, prepared.stages)
+        # 胶囊放在最后：它要固化的是「最终被逐字校验保留下来」的那批引用
+        capsule = self._build_capsule(req.question, text, prepared, citations)
         return ChatResponse(
             session_id=req.session_id,
             question=req.question,
@@ -1065,6 +1088,8 @@ class GenerationService:
             rcs=prepared.rcs,
             source_tags=prepared.source_tags,
             profile=profile_report(self.c.settings),
+            config_fingerprint=self.config_fingerprint,
+            evidence_capsule=capsule,
             citation_check=citation_check.model_dump(),
             faithfulness=faith_report,
             reflexion=reflex_report,
@@ -1111,6 +1136,7 @@ class GenerationService:
             "rcs": prepared.rcs,
             "source_tags": prepared.source_tags,
             "profile": profile_report(self.c.settings),
+            "config_fingerprint": self.config_fingerprint,
         }
 
         t = time.perf_counter()
@@ -1178,6 +1204,7 @@ class GenerationService:
         faith_report = await self._check_faithfulness(req, collected, prepared, prepared.stages)
         claims_result = self._check_claims(collected, prepared, prepared.stages)
         fields_result = self._build_answer_fields(req, collected, prepared, prepared.stages)
+        capsule = self._build_capsule(req.question, collected, prepared, citations)
         yield {
             "type": "done",
             "citations": [c.model_dump() for c in citations],
@@ -1187,10 +1214,75 @@ class GenerationService:
             "reflexion": reflex_report,
             "claims": claims_result,
             "answer_fields": fields_result,
+            "evidence_capsule": capsule,
+            "config_fingerprint": self.config_fingerprint,
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
         }
 
     # ------------------------------------------------------------------ 辅助
+    def _build_capsule(
+        self, question: str, answer: str, prepared: Prepared, citations: list[Citation]
+    ) -> dict:
+        """把本次回答的证据固化成可审计胶囊（借鉴 ragvia 的 evidence capsule）。
+
+        这里不只是「打包」：落盘后**读回再校验一遍**，把 `self_check` 一并返回。
+        等于每次回答都自带一份「我落盘的证据没被写坏」的证明——这正是胶囊的意义：
+        证据要能走出本进程，先得证明它在现场是完好的。
+        """
+        enabled = getattr(self.c.settings, "EVIDENCE_CAPSULE_ENABLED", True)
+        if not enabled:
+            return {"schema": CAPSULE_SCHEMA, "enabled": False}
+        trace = prepared.trace
+        retrieval = {
+            "intent": getattr(trace, "intent", "") if trace else "",
+            "top_k": getattr(trace, "top_k", 0) if trace else 0,
+            "evidence_budget": getattr(trace, "evidence_budget", 0) if trace else 0,
+        }
+        capsule = build_capsule(
+            question=question,
+            citations=citations,
+            config_fingerprint=self.config_fingerprint,
+            retrieval=retrieval,
+            answer=answer,
+        )
+
+        stored, fresh = "", False
+        root = getattr(self.c.settings, "DATA_DIR", None)
+        persist = getattr(self.c.settings, "EVIDENCE_CAPSULE_PERSIST", True) and root is not None
+        if persist:
+            try:
+                path = capsule_path(capsule["capsule_id"], root)
+                # id 由内容派生：同问 + 同配置 + 同证据不会重复写盘
+                fresh = not path.exists()
+                if fresh:
+                    path = save_capsule(capsule, root)
+                stored = str(path)
+                self_check = verify_capsule(load_capsule(capsule["capsule_id"], root) or {})
+            except Exception as exc:  # noqa: BLE001 - 落盘失败不能影响已经生成的答案
+                logger.warning(
+                    "capsule_persist_failed", extra={"extra_fields": {"err": str(exc)[:200]}}
+                )
+                self_check = {"ok": False, "error": type(exc).__name__}
+        else:
+            self_check = verify_capsule(capsule)
+
+        prepared.stages.append(StageInfo(
+            name="evidence_capsule",
+            elapsed_ms=0,
+            detail=capsule_summary(capsule, self_check) + ("；已落盘" if stored else "；未落盘"),
+        ))
+        return {
+            "schema": CAPSULE_SCHEMA,
+            "enabled": True,
+            "capsule_id": capsule["capsule_id"],
+            "capsule_hash": capsule["capsule_hash"],
+            "config_hash": self.config_fingerprint.get("hash", ""),
+            "counts": capsule["counts"],
+            "stored": stored,
+            "fresh": fresh,
+            "self_check": self_check,
+        }
+
     def _citations(self, evidences: list[Evidence], answer: str) -> list[Citation]:
         return parse_citations(evidences, answer)
 

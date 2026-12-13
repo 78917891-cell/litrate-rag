@@ -3,6 +3,10 @@
 用法（在 backend 目录执行）：
     python -m app.cli info
     python -m app.cli profiles          # 列出命名配置预设（high_quality / fast / debug）
+    python -m app.cli capsule <id>       # 查看证据胶囊并重新校验 hash
+    python -m app.cli capsule-verify <path>  # 校验外部拿到的胶囊文件是否被改动
+    python -m app.cli preview --samples        # 切块预览（看这么切会切成什么样）
+    python -m app.cli preview -p <id> --chunk-size 400 --overlap 80 --compare   # A/B 对比
     python -m app.cli -s fast ask "这篇论文的核心方法是什么"
     python -m app.cli freshness        # 数据新鲜度检查 -> data/freshness.json
     python -m app.cli ingest a.pdf b.pdf
@@ -24,14 +28,20 @@ from pathlib import Path
 from app.core.config import load_env_file, reload_settings
 
 
-def _container(profile: str = ""):
+def _settings(profile: str = ""):
+    """只装配配置、不建适配器：给 capsule 这类纯文件命令用（秒开，不碰向量库）。"""
     settings = reload_settings()
-    # 预设来自 .env 的 PROFILE 时，reload_settings 内部已经应用过一遍；
-    # CLI 显式 -s 再盖一次。每个预设覆盖同一组键，所以覆盖是确定的、不会串味。
     if profile:
         from app.core.profiles import apply_profile
 
         settings, _ = apply_profile(settings, profile)
+    return settings
+
+
+def _container(profile: str = ""):
+    settings = _settings(profile)
+    # 预设来自 .env 的 PROFILE 时，reload_settings 内部已经应用过一遍；
+    # CLI 显式 -s 再盖一次。每个预设覆盖同一组键，所以覆盖是确定的、不会串味。
     settings.ensure_dirs()
     from app.core.logging import setup_logging
 
@@ -59,6 +69,11 @@ def cmd_info(args) -> int:
         summary += f"（漂移：{', '.join(compared['changed'])}）"
     print(f"  {'index_config':14s} {summary}")
     print(f"  {'papers':14s} {len(c.papers.list_all())}")
+
+    # 检索配置指纹：不看这一行，就无法判断两次跑分是不是同一口径
+    from app.core.fingerprint import build_config_fingerprint, short_line as fingerprint_line
+
+    print(f"  {'fingerprint':14s} {fingerprint_line(build_config_fingerprint(c.settings))}")
 
     # 生效的命名配置预设：不看这一段，就分不清「被预设关掉了」与「本来就没开」
     from app.core.config import Settings as _Settings
@@ -179,6 +194,135 @@ def cmd_reindex(args) -> int:
     return 0 if ok else 1
 
 
+def _pick_papers(c, selectors: list[str]) -> tuple[list, list[str]]:
+    """按 paper_id（全量或前缀）或标题子串选论文，返回 (命中, 问题说明)。
+
+    刻意不「猜」：前缀命中多篇就报歧义并列出候选，而不是默认拿第一篇——
+    切块预览是拿来做决定看的，选错论文会让结论整个跑偏。
+    """
+    all_papers = c.papers.list_all()
+    if not selectors:
+        ready = [p for p in all_papers if p.status == "ready"]
+        if not ready:
+            return [], ["没有 ready 状态的论文：先用 `literag ingest <pdf>` 入库"]
+        return ready, []
+
+    picked: list = []
+    problems: list[str] = []
+    by_id = {p.paper_id: p for p in all_papers}
+    for raw in selectors:
+        sel = (raw or "").strip()
+        if not sel:
+            continue
+        if sel in by_id:
+            picked.append(by_id[sel])
+            continue
+        by_prefix = [p for p in all_papers if p.paper_id.startswith(sel)]
+        if len(by_prefix) == 1:
+            picked.append(by_prefix[0])
+            continue
+        by_title = [p for p in all_papers if sel.lower() in (p.title or "").lower()]
+        if len(by_title) == 1:
+            picked.append(by_title[0])
+            continue
+        candidates = by_prefix or by_title
+        if candidates:
+            listing = "、".join(f"{p.paper_id}({(p.title or '')[:28]})" for p in candidates[:5])
+            problems.append(f"[歧义] {sel} 命中 {len(candidates)} 篇：{listing}")
+        else:
+            problems.append(f"[未找到] {sel}（可用 `literag info` 看库存）")
+    return picked, problems
+
+
+def cmd_preview(args) -> int:
+    """切块预览 / A/B 对比：入库前先看「这么切会切成什么样」（借鉴 ragvia 的 chunk preview）。"""
+    from app.pipelines.chunk_preview import (
+        compare_previews,
+        format_compare,
+        format_preview,
+        preview,
+    )
+    from app.pipelines.chunking import DEFAULT_CHUNK_PARAMS, ChunkParams
+
+    c = _container(getattr(args, "profile", ""))
+    papers, problems = _pick_papers(c, args.paper)
+    for line in problems:
+        print(line)
+    if not papers:
+        c.close()
+        return 2
+
+    base = DEFAULT_CHUNK_PARAMS
+    params = ChunkParams(
+        child_chars=args.chunk_size if args.chunk_size is not None else base.child_chars,
+        child_overlap=args.overlap if args.overlap is not None else base.child_overlap,
+        parent_chars=args.parent_chars if args.parent_chars is not None else base.parent_chars,
+    )
+    if args.compare and params == base:
+        print("提示：B 侧参数与 A 侧（当前默认）完全相同，Δ 会全为 0；用 --chunk-size / --overlap 指定 B 侧")
+
+    report: dict = {
+        "schema": "literag.chunk_preview.v1",
+        "compare": bool(args.compare),
+        "params_a": {"child_chars": base.child_chars, "child_overlap": base.child_overlap,
+                     "parent_chars": base.parent_chars},
+        "params_b": {"child_chars": params.child_chars, "child_overlap": params.child_overlap,
+                     "parent_chars": params.parent_chars},
+        "papers": [],
+    }
+
+    for paper in papers:
+        elements = c.papers.list_elements(paper.paper_id, limit=50000)
+        if not elements:
+            print(f"[skip] {paper.paper_id} 没有解析元素（未解析或解析失败）")
+            continue
+        result_a = preview(elements, paper.paper_id, paper.title or "", base if args.compare else params)
+        entry: dict = {
+            "paper_id": paper.paper_id,
+            "title": paper.title or "",
+            "elements": len(elements),
+            "preview": {"params": result_a["params"], "stats": result_a["stats"]},
+        }
+        print(f"\n=== {'A/B 切块预览' if args.compare else '切块预览'}｜{paper.paper_id} {paper.title[:40]} ===")
+        print(f"  原文元素 {len(elements)} 个（正文按句、图/表/公式各算一个单元）")
+        for line in format_preview(result_a, label="A（当前默认）" if args.compare else "参数"):
+            print(line)
+        if args.samples:
+            print("  样本块：")
+            for s in result_a["samples"]:
+                print(f"    - {s['chunk_id']} p.{s['page']} {s['chars']}字｜{s['text'][:100]}")
+        if args.compare:
+            result_b = preview(elements, paper.paper_id, paper.title or "", params)
+            diff = compare_previews(result_a, result_b)
+            entry["compare"] = diff
+            entry["preview_b"] = {"params": result_b["params"], "stats": result_b["stats"]}
+            for line in format_preview(result_b, label="B（本次指定）"):
+                print(line)
+            for line in format_compare(diff):
+                print(line)
+        report["papers"].append(entry)
+
+    c.close()
+    if not report["papers"]:
+        print("没有可预览的论文")
+        return 2
+
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        from datetime import datetime, timezone
+
+        report["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\n报告已写入 {out}")
+    if args.json:
+        from datetime import datetime, timezone
+
+        report.setdefault("generated_at", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_ask(args) -> int:
     c = _container(getattr(args, "profile", ""))
     from app.schemas.chat import ChatRequest
@@ -199,8 +343,72 @@ def cmd_ask(args) -> int:
         print(f"  {cit.ref} {loc}")
     for stage in resp.stages:
         print(f"  [stage] {stage.name} {stage.elapsed_ms}ms {stage.detail}")
+    capsule = resp.evidence_capsule or {}
+    if capsule.get("capsule_id"):
+        print(f"证据胶囊：{capsule['capsule_id']}（校验 {'通过' if (capsule.get('self_check') or {}).get('ok') else '失败'}）")
+        if capsule.get("stored"):
+            print(f"  已落盘：{capsule['stored']}")
+        print(f"  查看：python -m app.cli capsule {capsule['capsule_id']}")
     c.close()
     return 0
+
+
+def cmd_capsule(args) -> int:
+    """查看已落盘的证据胶囊，并重新校验一遍 hash（只读，不重算检索）。"""
+    from app.pipelines.evidence_capsule import capsule_path, load_capsule, verify_capsule
+
+    settings = _settings(getattr(args, "profile", ""))
+    capsule = load_capsule(args.capsule_id, settings.DATA_DIR)
+    if capsule is None:
+        expected = capsule_path(args.capsule_id, settings.DATA_DIR)
+        print(f"未找到胶囊 {args.capsule_id}；预期路径：{expected}")
+        return 1
+    report = verify_capsule(capsule)
+    fp = capsule.get("config_fingerprint") or {}
+    print(f"=== 证据胶囊 {capsule.get('capsule_id')} ===")
+    print(f"  {'schema':16s} {capsule.get('schema')}")
+    print(f"  {'question':16s} {capsule.get('question')}")
+    print(f"  {'generated_at':16s} {capsule.get('generated_at')}")
+    print(f"  {'config_hash':16s} {fp.get('hash', '')}（profile={fp.get('profile') or '默认'}）")
+    print(f"  {'capsule_hash':16s} {capsule.get('capsule_hash')}")
+    counts = capsule.get("counts") or {}
+    kinds = counts.get("by_source_kind") or {}
+    print(f"  {'citations':16s} {counts.get('citations', 0)} 条"
+          + (f"（{' / '.join(f'{k} {v}' for k, v in sorted(kinds.items()))}）" if kinds else ""))
+    for entry in capsule.get("citations") or []:
+        loc = f"{entry.get('paper_title') or entry.get('paper_id')} p.{entry.get('page')}"
+        if entry.get("figure_no"):
+            loc += f" Figure {entry['figure_no']}"
+        print(f"  - {entry.get('ref')} {loc}｜{entry.get('citation_hash')}")
+        print(f"    {(entry.get('snippet') or '')[:120]}")
+    print(f"  [verify] {'PASS' if report['ok'] else 'FAIL'}：重算 {report['checked']} 条 citation_hash"
+          + ("，" + str(len(report['mismatched'])) + " 处不匹配" if report["mismatched"] else "，capsule_hash 一致"))
+    for item in report["mismatched"]:
+        print(f"    ! {item['ref']}.{item['field']} 记录={item['recorded']} 实际={item['actual']}")
+    return 0 if report["ok"] else 1
+
+
+def cmd_capsule_verify(args) -> int:
+    """校验任意一份胶囊文件（可用于评审外部拿到的 JSON）。"""
+    from app.pipelines.evidence_capsule import loaded_capsule_from_path, verify_capsule
+
+    path = Path(args.path).expanduser().resolve()
+    if not path.exists():
+        print(f"文件不存在：{path}")
+        return 2
+    try:
+        capsule = loaded_capsule_from_path(path)
+    except Exception as exc:  # noqa: BLE001 - 坏 JSON 与校验失败要分开报
+        print(f"不是合法 JSON：{exc}")
+        return 2
+    report = verify_capsule(capsule)
+    print(f"=== 校验 {path} ===")
+    print(f"  capsule_id   {capsule.get('capsule_id')}")
+    print(f"  citations    {report['checked']} 条")
+    print(f"  结论         {'PASS 未被改动' if report['ok'] else 'FAIL 有改动或不完整'}")
+    for item in report["mismatched"]:
+        print(f"  ! {item['ref']}.{item['field']} 记录={item['recorded']} 实际={item['actual']}")
+    return 0 if report["ok"] else 1
 
 
 def cmd_diagnose(args) -> int:
@@ -268,6 +476,14 @@ def main() -> int:
 
     sub.add_parser("info", help="查看运行时能力与库存").set_defaults(func=cmd_info)
     sub.add_parser("profiles", help="列出命名配置预设与生效参数").set_defaults(func=cmd_profiles)
+
+    p_capsule = sub.add_parser("capsule", help="查看已落盘的证据胶囊并重新校验")
+    p_capsule.add_argument("capsule_id")
+    p_capsule.set_defaults(func=cmd_capsule)
+
+    p_capsule_verify = sub.add_parser("capsule-verify", help="校验证据胶囊文件是否被改动")
+    p_capsule_verify.add_argument("path")
+    p_capsule_verify.set_defaults(func=cmd_capsule_verify)
     sub.add_parser("freshness", help="数据新鲜度检查（只告警不改数据）").set_defaults(func=cmd_freshness)
 
     p_ingest = sub.add_parser("ingest", help="导入 PDF 论文")
@@ -277,6 +493,18 @@ def main() -> int:
     p_reindex = sub.add_parser("reindex", help="按当前策略重建分块与索引（不重解析 PDF）")
     p_reindex.add_argument("-p", "--paper", action="append", default=[])
     p_reindex.set_defaults(func=cmd_reindex)
+
+    p_preview = sub.add_parser("preview", help="切块预览 / A/B 对比（跑真实分块器，不写索引）")
+    p_preview.add_argument("-p", "--paper", action="append", default=[],
+                           help="paper_id（或前缀）/ 标题子串；留空＝所有 ready 论文")
+    p_preview.add_argument("--chunk-size", type=int, default=None, help="子块字符上限（默认 620）")
+    p_preview.add_argument("--overlap", type=int, default=None, help="子块末句 overlap 字符（默认 93，上限为半个块长）")
+    p_preview.add_argument("--parent-chars", type=int, default=None, help="父块字符上限（默认 2400）")
+    p_preview.add_argument("--compare", action="store_true", help="A（当前默认）对 B（--chunk-size/--overlap）")
+    p_preview.add_argument("--samples", action="store_true", help="打印前几个块，直观看切法")
+    p_preview.add_argument("--json", action="store_true", help="把完整报告打到 stdout")
+    p_preview.add_argument("--out", default="", help="把报告写成 JSON 文件（如 ../data/chunk_review.json）")
+    p_preview.set_defaults(func=cmd_preview)
 
     p_ask = sub.add_parser("ask", help="对论文提问（可选 -p 指定论文）")
     p_ask.add_argument("question")

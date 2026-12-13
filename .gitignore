@@ -34,6 +34,8 @@ Thumbs.db
 
 # 本地工具缓存
 .pytest_cache/
+# pytest 的 tmp_path 根目录（见 backend/pytest.ini：刻意放进工作区，避免系统 temp 的批量删除被拦）
+.pytest-tmp/
 .slidep/
 .workbuddy/
 

@@ -14,7 +14,7 @@ from scripts import verify
 def test_build_steps_covers_all_gates():
     steps = verify.build_steps()
 
-    assert [s.key for s in steps] == ["pytest", "tsc", "cli", "eval-diff"]
+    assert [s.key for s in steps] == ["pytest", "tsc", "cli", "eval-diff", "retrieval-gate"]
     joined = " ".join(arg for step in steps for arg in step.cmd)
 
     assert "-m" in steps[0].cmd and "pytest" in steps[0].cmd
@@ -22,6 +22,9 @@ def test_build_steps_covers_all_gates():
     assert "tsc" in joined and "--noEmit" in joined
     assert "app.cli" in joined and "info" in joined
     assert "eval_diff.py" in joined and "--fail-on-regression" in joined
+    # 检索门禁用 held_out + 基线对比：验收口径，且能挡住「召回悄悄掉了」
+    assert "retrieval_gate.py" in joined and "--baseline" in joined
+    assert "held_out" in joined
     assert "git" not in joined  # 验收脚本不推送、不打标签
 
 
@@ -62,7 +65,7 @@ def test_main_returns_one_when_any_gate_fails(monkeypatch, capsys):
     assert verify.main([]) == 1
     captured = capsys.readouterr().out
     assert "[FAIL] 前端 TypeScript 类型检查 (exit=2)" in captured
-    assert "通过 3/4 项" in captured
+    assert "通过 4/5 项" in captured
 
 
 def test_main_only_filters_known_gates(monkeypatch):
