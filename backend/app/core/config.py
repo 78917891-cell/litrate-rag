@@ -161,6 +161,14 @@ class Settings(BaseSettings):
     # PERSIST 为真时落盘到 DATA_DIR/capsules/，同内容不会重复写（id 由内容指纹派生）。
     EVIDENCE_CAPSULE_ENABLED: bool = True
     EVIDENCE_CAPSULE_PERSIST: bool = True
+    # ---------- 可观测性 ----------
+    # 只影响埋点与告警阈值，不改变检索/生成结果；告警只写事件，不阻断请求。
+    OBS_ENABLED: bool = True
+    OBS_SLOW_MS: int = 3000
+    OBS_TOKEN_UTILIZATION: float = 0.9
+    # 降级事件是否同时产生告警（1=告警，0=只记录）
+    OBS_DEGRADE_ALERT: int = 1
+
     # 落盘缓存：解析结果 + embedding，重复上传同一篇论文可秒加载
     CACHE_ENABLED: bool = True
 
@@ -219,6 +227,20 @@ class Settings(BaseSettings):
                 f"未知配置预设「{v}」，可选：{', '.join(PROFILE_NAMES)}（留空=不改任何参数）"
             )
         return name
+
+    @field_validator("OBS_SLOW_MS")
+    @classmethod
+    def _check_obs_slow(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("慢请求告警阈值必须为正数")
+        return v
+
+    @field_validator("OBS_TOKEN_UTILIZATION")
+    @classmethod
+    def _check_obs_token(cls, v: float) -> float:
+        if not 0.0 < v <= 1.0:
+            raise ValueError("token 预算告警比例必须在 0~1 之间")
+        return v
 
     @field_validator("EVIDENCE_RELEVANCE_CUTOFF")
     @classmethod
@@ -283,6 +305,11 @@ class Settings(BaseSettings):
     def capsule_dir(self) -> Path:
         """证据胶囊落盘目录（运行时生成物，随 data/ 一起忽略）。"""
         return self.DATA_DIR / "capsules"
+
+    @property
+    def obs_path(self) -> Path:
+        """结构化观测事件流（JSONL，一行一事件）；目录由 DATA_DIR 统一创建。"""
+        return self.DATA_DIR / "observability.jsonl"
 
     def ensure_dirs(self) -> None:
         for p in (

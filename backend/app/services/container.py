@@ -13,6 +13,7 @@ from app.adapters.pdf_parser import PdfParser, build_pdf_parser
 from app.adapters.reranker import Reranker, build_reranker
 from app.adapters.storage import LocalStorage
 from app.core.config import Settings
+from app.core.observability import DEFAULT_ALERTS, ObservabilityService
 from app.repositories.bm25_repo import BM25Index
 from app.repositories.db import Database
 from app.repositories.feedback_repo import FeedbackRepository
@@ -37,6 +38,7 @@ class Container:
     storage: LocalStorage
     devlog: DevLogService
     pdf_parser: PdfParser
+    obs: ObservabilityService
 
     # ------------------------------------------------------------------
     def capabilities(self) -> dict[str, str]:
@@ -64,6 +66,18 @@ def build_container(settings: Settings) -> Container:
     # 先建 embedder：它的身份要绑定向量集合，防止换模型后查错向量空间
     embedder = build_embedder(settings)
 
+    # 观测只写事件文件，不参与任何检索/生成决策；阈值来自 Settings，便于压测时单独调。
+    obs = ObservabilityService(
+        path=settings.obs_path,
+        enabled=settings.OBS_ENABLED,
+        alerts={
+            **DEFAULT_ALERTS,
+            "slow_ms": float(settings.OBS_SLOW_MS),
+            "token_utilization": float(settings.OBS_TOKEN_UTILIZATION),
+        },
+        degrade_alert=settings.OBS_DEGRADE_ALERT > 0,
+    )
+
     return Container(
         settings=settings,
         db=db,
@@ -80,6 +94,7 @@ def build_container(settings: Settings) -> Container:
         storage=storage,
         devlog=devlog,
         pdf_parser=pdf_parser,
+        obs=obs,
     )
 
 

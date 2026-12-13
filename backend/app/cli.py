@@ -7,6 +7,7 @@
     python -m app.cli capsule-verify <path>  # 校验外部拿到的胶囊文件是否被改动
     python -m app.cli preview --samples        # 切块预览（看这么切会切成什么样）
     python -m app.cli preview -p <id> --chunk-size 400 --overlap 80 --compare   # A/B 对比
+    python -m app.cli obs-report --limit 2000 --out ../data/obs_report.json      # 观测聚合报告
     python -m app.cli -s fast ask "这篇论文的核心方法是什么"
     python -m app.cli freshness        # 数据新鲜度检查 -> data/freshness.json
     python -m app.cli ingest a.pdf b.pdf
@@ -411,6 +412,23 @@ def cmd_capsule_verify(args) -> int:
     return 0 if report["ok"] else 1
 
 
+def cmd_obs_report(args) -> int:
+    """聚合结构化观测事件：召回/重排分、token、告警、降级与 bad case。只读不改数据。"""
+    from app.core.observability import ObservabilityService, aggregate, format_report
+
+    settings = _settings(getattr(args, "profile", ""))
+    service = ObservabilityService(path=settings.obs_path, enabled=False)
+    events = service.read(limit=args.limit)
+    report = aggregate(events)
+    print("\n".join(format_report(report, limit=args.show)))
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"  报告已写入 {out}")
+    return 0
+
+
 def cmd_diagnose(args) -> int:
     """把近期差评归入 P01–P12 模式，输出可归档的 JSON 报告。"""
     from app.pipelines.failure_clinic import (
@@ -510,6 +528,12 @@ def main() -> int:
     p_ask.add_argument("question")
     p_ask.add_argument("-p", "--paper", action="append", default=[])
     p_ask.set_defaults(func=cmd_ask)
+
+    p_obs = sub.add_parser("obs-report", help="链路可观测性聚合报告（告警/降级/bad case）")
+    p_obs.add_argument("--limit", type=int, default=2000, help="最多读取多少条事件")
+    p_obs.add_argument("--show", type=int, default=20, help="最多打印多少条明细")
+    p_obs.add_argument("--out", default="", help="把完整聚合结果写成 JSON")
+    p_obs.set_defaults(func=cmd_obs_report)
 
     p_diag = sub.add_parser("diagnose", help="Bad Case 归因（P01–P12 失败模式）")
     p_diag.add_argument("--limit", type=int, default=100)

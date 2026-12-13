@@ -8,6 +8,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from app.core import observability as obs
 from app.core.logging import get_logger
 from app.core.fingerprint import build_config_fingerprint, short_line as fingerprint_line
 from app.core.profiles import profile_report
@@ -164,6 +165,10 @@ class Prepared:
     source_tags: dict = field(default_factory=dict)
     # 免检索：问候/元问题直接给确定性回复，不走检索与生成
     direct_answer: str = ""
+    # 运行期降级：stub 之外的真实故障（LLM 超时/401/429）走了证据摘录兜底。
+    # 与 llm.is_stub 区分开，响应里必须如实标 degraded，不能假装模型生成。
+    runtime_degraded: bool = False
+    runtime_degraded_reason: str = ""
 
 
 class GenerationService:
@@ -431,6 +436,7 @@ class GenerationService:
         msgs = build_rewrite_messages(req.question, history)
         try:
             result = await self.c.llm.chat(msgs, temperature=0.0, max_tokens=120)
+            obs.add_tokens(result.usage)
             text = result.text.strip().strip('"').strip("'")
             self.c.devlog.record(
                 "rewrite",
@@ -444,6 +450,8 @@ class GenerationService:
             return text or req.question
         except Exception as exc:  # noqa: BLE001 - 改写失败直接用原问题
             logger.warning("rewrite_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            obs.degrade("llm_rewrite_failed", fallback="original_question",
+                        error=type(exc).__name__)
             return req.question
 
     async def _agentic_refine(
@@ -473,6 +481,7 @@ class GenerationService:
             result = await self.c.llm.chat(
                 msgs, temperature=0.0, max_tokens=300, json_mode=True
             )
+            obs.add_tokens(result.usage)
             verdict = parse_sufficiency(result.text)
             self.c.devlog.record(
                 "agentic_gate",
@@ -485,6 +494,8 @@ class GenerationService:
             )
         except Exception as exc:  # noqa: BLE001 - 增强信号不能打断回答
             logger.warning("agentic_gate_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            obs.degrade("agentic_gate_failed", fallback="keep_first_round",
+                        error=type(exc).__name__)
             stages.append(StageInfo(
                 name="agentic_gate", elapsed_ms=int((time.perf_counter() - t) * 1000),
                 detail=f"判定调用失败，沿用原证据：{type(exc).__name__}",
@@ -561,6 +572,7 @@ class GenerationService:
             result = await self.c.llm.chat(
                 msgs, temperature=0.0, max_tokens=600, json_mode=True
             )
+            obs.add_tokens(result.usage)
             grades = parse_grading(result.text, refs)
             self.c.devlog.record(
                 "evidence_grading",
@@ -573,6 +585,8 @@ class GenerationService:
             )
         except Exception as exc:  # noqa: BLE001 - 审查失败不能影响回答
             logger.warning("evidence_grading_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            obs.degrade("evidence_grading_failed", fallback="keep_all_evidence",
+                        error=type(exc).__name__)
             stages.append(StageInfo(
                 name="evidence_grading", elapsed_ms=int((time.perf_counter() - t) * 1000),
                 detail=f"分级调用失败，沿用原证据：{type(exc).__name__}",
@@ -729,6 +743,8 @@ class GenerationService:
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("vlm_figure_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                obs.degrade("vlm_figure_failed", fallback="figure_caption_only",
+                            error=type(exc).__name__, paper_id=ev.paper_id)
         return selected
 
     def _tag_sources(self, evidences: list[Evidence], stages: list[StageInfo]) -> dict:
@@ -803,6 +819,7 @@ class GenerationService:
         try:
             msgs = build_faithfulness_messages(req.question, text, prepared.blocks)
             result = await self.c.llm.chat(msgs, temperature=0.0, max_tokens=240, json_mode=True)
+            obs.add_tokens(result.usage)
             verdict = parse_faithfulness(result.text)
             self.c.devlog.record(
                 "faithfulness",
@@ -816,6 +833,8 @@ class GenerationService:
             report = faithfulness_report(verdict)
         except Exception as exc:  # noqa: BLE001 - 自检失败不能影响已生成的答案
             logger.warning("faithfulness_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            obs.degrade("faithfulness_check_failed", fallback="skip_check",
+                        error=type(exc).__name__)
             report = faithfulness_report(parse_faithfulness(""))
             report["error"] = type(exc).__name__
         stages.append(StageInfo(
@@ -927,6 +946,8 @@ class GenerationService:
             return prepared
         except Exception as exc:  # noqa: BLE001 - 反思重试失败回退首轮
             logger.warning("reflexion_rebuild_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            obs.degrade("reflexion_rebuild_failed", fallback="keep_first_answer",
+                        error=type(exc).__name__)
             return None
 
     async def _generate_final(
@@ -948,7 +969,28 @@ class GenerationService:
             ))
             return _compose_degraded_answer(prepared), {}, {}, prepared
 
-        result = await self.c.llm.chat(prepared.messages, temperature=0.2, max_tokens=2400)
+        # 主生成调用是会真正打断回答的那一步：超时 / 401 / 429 / 5xx 都在这里
+        # 降级成证据摘录。这样「API key 耗尽」得到的是可验证的部分结果，而不是 500。
+        try:
+            result = await self.c.llm.chat(prepared.messages, temperature=0.2, max_tokens=2400)
+        except Exception as exc:  # noqa: BLE001 - 上游故障不能变成整请求失败
+            logger.warning("llm_generate_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            error_name = type(exc).__name__
+            obs.degrade("llm_generate_failed", fallback="evidence_excerpt", error=error_name)
+            prepared.runtime_degraded = True
+            prepared.runtime_degraded_reason = f"生成模型调用失败（{error_name}），返回检索证据摘录"
+            prepared.stages.append(StageInfo(
+                name="generate", elapsed_ms=0,
+                detail=f"生成失败降级为证据摘录：{error_name}",
+            ))
+            prepared.stages.append(StageInfo(
+                name="reflexion", elapsed_ms=0, detail="生成降级 → 跳过答案层反思",
+            ))
+            prepared.stages.append(StageInfo(
+                name="faithfulness_check", elapsed_ms=0, detail="生成降级 → 跳过忠实度自检",
+            ))
+            return _compose_degraded_answer(prepared), {}, {}, prepared
+        obs.add_tokens(result.usage)
         text = result.text
         self.c.devlog.record(
             "generate",
@@ -968,6 +1010,7 @@ class GenerationService:
             try:
                 msgs = build_reflexion_messages(req.question, text, prepared.blocks)
                 r = await self.c.llm.chat(msgs, temperature=0.0, max_tokens=240, json_mode=True)
+                obs.add_tokens(r.usage)
                 verdict = parse_reflexion(r.text)
                 self.c.devlog.record(
                     "reflexion",
@@ -985,6 +1028,7 @@ class GenerationService:
                         retry_result = await self.c.llm.chat(
                             rebuilt.messages, temperature=0.2, max_tokens=2400
                         )
+                        obs.add_tokens(retry_result.usage)
                         text = retry_result.text
                         self.c.devlog.record(
                             "generate",
@@ -1010,6 +1054,8 @@ class GenerationService:
                 ))
             except Exception as exc:  # noqa: BLE001 - 反思失败沿用首轮答案
                 logger.warning("reflexion_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                obs.degrade("reflexion_failed", fallback="keep_first_answer",
+                            error=type(exc).__name__)
                 reflex_report = {"prompt_version": "reflexion-v1", "error": type(exc).__name__}
                 prepared.stages.append(StageInfo(
                     name="reflexion", elapsed_ms=0,
@@ -1022,6 +1068,44 @@ class GenerationService:
 
         faith_report = await self._check_faithfulness(req, text, prepared, prepared.stages)
         return text, faith_report, reflex_report, prepared
+
+    # ------------------------------------------------------------------ 可观测性
+    def _observe_generation(
+        self,
+        req: ChatRequest,
+        prepared: Prepared,
+        *,
+        citations: list[Citation],
+        degraded: bool,
+        elapsed_ms: int,
+        stream: bool = False,
+    ) -> None:
+        """一次回答一条 generation 事件：token 用量、证据预算占用、降级与拒答都在这里。"""
+        settings = self.c.settings
+        budget = int(getattr(settings, "EVIDENCE_TOKEN_BUDGET", 0) or 0)
+        evidence_tokens = int(getattr(prepared.trace, "evidence_tokens", 0) or 0)
+        utilization = (evidence_tokens / budget) if budget > 0 else 0.0
+        reason = (
+            prepared.runtime_degraded_reason
+            or ("未配置 LLM_API_KEY" if self.c.llm.is_stub else "")
+        )
+        obs.emit(
+            "generation",
+            question=req.question[:200],
+            preset=req.preset,
+            stream=stream,
+            degraded=bool(degraded),
+            degraded_reason=reason[:300],
+            refused=bool(prepared.refused),
+            evidence_count=len(prepared.evidences),
+            citations=len(citations),
+            evidence_tokens=evidence_tokens,
+            token_budget=budget,
+            token_utilization=round(utilization, 4),
+            elapsed_ms=elapsed_ms,
+            **obs.current_tokens(),
+        )
+        obs.alert("token_utilization", utilization, stage="generation")
 
     # ------------------------------------------------------------------ 回答
     async def answer(self, req: ChatRequest) -> ChatResponse:
@@ -1051,11 +1135,21 @@ class GenerationService:
         text, faith_report, reflex_report, prepared = await self._generate_final(
             req, prepared, top_k, degraded=degraded
         )
+        if prepared.runtime_degraded:
+            degraded = True  # 真实上游故障：响应必须如实标注，不能假装模型生成
+        elif self.c.llm.is_stub:
+            obs.degrade("llm_stub", fallback="evidence_excerpt",
+                        reason_text="未配置 LLM_API_KEY")
+        generate_detail = (
+            "refused（未调用生成模型）" if prepared.refused
+            else ("生成失败→证据摘录" if prepared.runtime_degraded
+                  else ("stub" if degraded else self.c.llm.model))
+        )
         prepared.stages.append(
             StageInfo(
                 name="generate",
                 elapsed_ms=int((time.perf_counter() - t) * 1000),
-                detail="refused（未调用生成模型）" if prepared.refused else ("stub" if degraded else self.c.llm.model),
+                detail=generate_detail,
             )
         )
         citations = [] if prepared.refused else self._citations(prepared.evidences, text)
@@ -1070,6 +1164,10 @@ class GenerationService:
         fields_result = self._build_answer_fields(req, text, prepared, prepared.stages)
         # 胶囊放在最后：它要固化的是「最终被逐字校验保留下来」的那批引用
         capsule = self._build_capsule(req.question, text, prepared, citations)
+        total_ms = int((time.perf_counter() - started) * 1000)
+        self._observe_generation(
+            req, prepared, citations=citations, degraded=degraded, elapsed_ms=total_ms
+        )
         return ChatResponse(
             session_id=req.session_id,
             question=req.question,
@@ -1081,7 +1179,11 @@ class GenerationService:
             trace=prepared.trace,
             conflicts=prepared.conflicts,
             degraded=degraded,
-            degraded_reason="未配置 LLM_API_KEY，回答由检索证据直接拼装，非大模型生成" if degraded else "",
+            degraded_reason=(
+                prepared.runtime_degraded_reason
+                if prepared.runtime_degraded
+                else ("未配置 LLM_API_KEY，回答由检索证据直接拼装，非大模型生成" if degraded else "")
+            ),
             refused=prepared.refused,
             refusal_reason=prepared.refusal_reason,
             grading=prepared.grading,
@@ -1095,7 +1197,7 @@ class GenerationService:
             reflexion=reflex_report,
             claims=claims_result,
             answer_fields=fields_result,
-            elapsed_ms=int((time.perf_counter() - started) * 1000),
+            elapsed_ms=total_ms,
         )
 
     # ------------------------------------------------------------------ 流式
@@ -1103,6 +1205,9 @@ class GenerationService:
         started = time.perf_counter()
         prepared = await self._prepare(req)
         degraded = self.c.llm.is_stub
+        if degraded:
+            obs.degrade("llm_stub", fallback="evidence_excerpt",
+                        reason_text="未配置 LLM_API_KEY", stream=True)
         if prepared.direct_answer:
             # 免检索：逐字吐出确定性回复后直接 done，不调用模型
             for piece in _iter_text(prepared.direct_answer):
@@ -1149,11 +1254,24 @@ class GenerationService:
                 yield {"type": "delta", "text": piece}
             collected = _compose_degraded_answer(prepared)
         else:
-            pieces = []
-            async for delta in self.c.llm.stream(prepared.messages, temperature=0.2, max_tokens=2400):
-                pieces.append(delta)
-                yield {"type": "delta", "text": delta}
-            collected = "".join(pieces)
+            pieces: list[str] = []
+            try:
+                async for delta in self.c.llm.stream(prepared.messages, temperature=0.2, max_tokens=2400):
+                    pieces.append(delta)
+                    yield {"type": "delta", "text": delta}
+                collected = "".join(pieces)
+            except Exception as exc:  # noqa: BLE001 - 流式中断用证据摘录补齐
+                error_name = type(exc).__name__
+                logger.warning("llm_stream_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                obs.degrade("llm_stream_failed", fallback="evidence_excerpt", error=error_name)
+                prepared.runtime_degraded = True
+                prepared.runtime_degraded_reason = (
+                    f"流式生成中断（{error_name}），已输出片段后附检索证据摘录"
+                )
+                collected = "".join(pieces)
+                for piece in _iter_text(_compose_degraded_answer(prepared)):
+                    yield {"type": "delta", "text": piece}
+                collected += "\n" + _compose_degraded_answer(prepared)
             self.c.devlog.record(
                 "generate",
                 provider=self.c.llm.name,
@@ -1165,11 +1283,17 @@ class GenerationService:
                 tags=["online", "qa", "stream", PROMPT_VERSION],
             )
 
+        degraded = degraded or prepared.runtime_degraded
+        generate_detail = (
+            "refused（未调用生成模型）" if prepared.refused
+            else ("生成中断→证据摘录" if prepared.runtime_degraded
+                  else ("stub" if degraded else self.c.llm.model))
+        )
         prepared.stages.append(
             StageInfo(
                 name="generate",
                 elapsed_ms=int((time.perf_counter() - t) * 1000),
-                detail="refused（未调用生成模型）" if prepared.refused else ("stub" if degraded else self.c.llm.model),
+                detail=generate_detail,
             )
         )
         raw_citations = [] if prepared.refused else self._citations(prepared.evidences, collected)
@@ -1189,6 +1313,7 @@ class GenerationService:
                 try:
                     msgs = build_reflexion_messages(req.question, collected, prepared.blocks)
                     r = await self.c.llm.chat(msgs, temperature=0.0, max_tokens=240, json_mode=True)
+                    obs.add_tokens(r.usage)
                     verdict = parse_reflexion(r.text)
                     reflex_report = reflexion_report(verdict, retried=False)
                     prepared.stages.append(StageInfo(
@@ -1200,13 +1325,26 @@ class GenerationService:
                     ))
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("reflexion_stream_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                    obs.degrade("reflexion_failed", fallback="skip_check",
+                                error=type(exc).__name__)
                     reflex_report = {"prompt_version": "reflexion-v1", "error": type(exc).__name__}
         faith_report = await self._check_faithfulness(req, collected, prepared, prepared.stages)
         claims_result = self._check_claims(collected, prepared, prepared.stages)
         fields_result = self._build_answer_fields(req, collected, prepared, prepared.stages)
         capsule = self._build_capsule(req.question, collected, prepared, citations)
+        total_ms = int((time.perf_counter() - started) * 1000)
+        self._observe_generation(
+            req, prepared, citations=citations, degraded=degraded,
+            elapsed_ms=total_ms, stream=True,
+        )
         yield {
             "type": "done",
+            "degraded": degraded,
+            "degraded_reason": (
+                prepared.runtime_degraded_reason
+                if prepared.runtime_degraded
+                else ("未配置 LLM_API_KEY，回答由检索证据直接拼装" if degraded else "")
+            ),
             "citations": [c.model_dump() for c in citations],
             "stages": [s.model_dump() for s in prepared.stages],
             "citation_check": citation_check.model_dump(),
@@ -1216,7 +1354,7 @@ class GenerationService:
             "answer_fields": fields_result,
             "evidence_capsule": capsule,
             "config_fingerprint": self.config_fingerprint,
-            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+            "elapsed_ms": total_ms,
         }
 
     # ------------------------------------------------------------------ 辅助
@@ -1262,6 +1400,8 @@ class GenerationService:
                 logger.warning(
                     "capsule_persist_failed", extra={"extra_fields": {"err": str(exc)[:200]}}
                 )
+                obs.degrade("capsule_persist_failed", fallback="in_memory_only",
+                            error=type(exc).__name__)
                 self_check = {"ok": False, "error": type(exc).__name__}
         else:
             self_check = verify_capsule(capsule)

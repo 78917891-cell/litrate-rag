@@ -6,6 +6,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from app.core import observability as obs
 from app.core.logging import get_logger
 from app.domain.entities import Chunk, Element, ElementType, Hit
 from app.pipelines.feedback_signals import collect_feedback_terms
@@ -268,6 +269,7 @@ class RetrievalService:
         try:
             msgs = build_hyde_messages(question)
             result = await self.c.llm.chat(msgs, temperature=0.2, max_tokens=200)
+            obs.add_tokens(result.usage)
             hypo = parse_hyde(result.text)
             self.c.devlog.record(
                 "hyde",
@@ -280,6 +282,8 @@ class RetrievalService:
             )
         except Exception as exc:  # noqa: BLE001 - 增强信号不能打断检索
             logger.warning("hyde_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            obs.degrade("hyde_generation_failed", fallback="original_query_recall",
+                        error=type(exc).__name__)
             stages.append(StageInfo(
                 name="hyde_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
                 detail=f"假设文档生成失败，回退原检索：{type(exc).__name__}",
@@ -301,6 +305,8 @@ class RetrievalService:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("hyde_embed_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            obs.degrade("hyde_embed_failed", fallback="original_query_recall",
+                        error=type(exc).__name__)
             stages.append(StageInfo(
                 name="hyde_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
                 detail=f"假设文档嵌入失败，回退原检索：{type(exc).__name__}",
@@ -320,6 +326,7 @@ class RetrievalService:
         self, query: str, paper_ids: list[str] | None = None, top_k: int | None = None,
         mode: str | None = None,
     ) -> RetrievalOutcome:
+        started = time.perf_counter()
         settings = self.c.settings
         k = top_k or settings.RERANK_TOP_K
         stages: list[StageInfo] = []
@@ -383,6 +390,8 @@ class RetrievalService:
                 ))
             except Exception as exc:  # noqa: BLE001 - 路由失败回退全量检索
                 logger.warning("l0_routing_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                obs.degrade("l0_routing_failed", fallback="full_corpus_recall",
+                            error=type(exc).__name__)
                 l0_report = {"error": type(exc).__name__}
                 stages.append(StageInfo(
                     name="l0_routing", elapsed_ms=0,
@@ -425,53 +434,86 @@ class RetrievalService:
                 ),
             ))
 
-        # 1) 稠密向量召回
+        # 1) 稠密向量召回。向量库/嵌入不可用时降级成纯 BM25，而不是让整条问答返回 500。
         t = time.perf_counter()
-        vec = await self.c.embedder.embed_one(expanded)
-        dense = await asyncio.to_thread(
-            self.c.vector.search, vec, dense_k, list(paper_ids) if paper_ids else None
-        )
-        stages.append(StageInfo(name="dense_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
-                                detail=f"{len(dense)} hits"))
+        vector_ok = True
+        vec: list[float] = []
+        dense: list[tuple[str, float]] = []
+        try:
+            vec = await self.c.embedder.embed_one(expanded)
+            dense = await asyncio.to_thread(
+                self.c.vector.search, vec, dense_k, list(paper_ids) if paper_ids else None
+            )
+        except Exception as exc:  # noqa: BLE001 - 召回降级，稀疏路仍可用
+            vector_ok = False
+            error_name = type(exc).__name__
+            logger.warning("dense_recall_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            obs.degrade("vector_recall_failed", fallback="bm25_only", error=error_name)
+        stages.append(StageInfo(
+            name="dense_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
+            detail=(
+                f"{len(dense)} hits"
+                if vector_ok else f"降级为纯 BM25：稠密路不可用"
+            ),
+        ))
 
         # 1.5) 多查询扩展（Multi-Query Retrieval，借鉴 CORTEX/LightRAG）：
         # 复杂/跨论文问题按概念维度生成互补视角，各自独立召回后按 RRF 并入 dense。
         # 简单问题不触发（multi_query_views 返回空），降级模式因是纯词典规则同样可用。
         views = multi_query_views(query, classify_intent(query))
-        if views:
-            view_vecs = await self.c.embedder.embed(views)
-            view_results = await asyncio.gather(*[
-                asyncio.to_thread(
-                    self.c.vector.search, v, dense_k,
-                    list(paper_ids) if paper_ids else None,
-                )
-                for v in view_vecs
-            ])
-            # 把每个视角当作一条独立召回路，RRF 融合进 dense（去重后仍按相关性排序）。
-            # 截断回 TOP_K_DENSE：保持稠密路召回深度语义一致，避免多视角把候选池放大数倍，
-            # 也让下游 _rank_of 给出的 dense_rank 落在稳定区间。
-            merged = _rrf_multi([dense] + list(view_results), k=settings.RRF_K)
-            dense = merged[:dense_k]
-            stages.append(StageInfo(
-                name="multi_query", elapsed_ms=0,
-                detail=f"{len(views)} 视角扩展并入 dense：{'、'.join(views)}",
-            ))
+        if views and vector_ok:
+            try:
+                view_vecs = await self.c.embedder.embed(views)
+                view_results = await asyncio.gather(*[
+                    asyncio.to_thread(
+                        self.c.vector.search, v, dense_k,
+                        list(paper_ids) if paper_ids else None,
+                    )
+                    for v in view_vecs
+                ])
+                # 把每个视角当作一条独立召回路，RRF 融合进 dense（去重后仍按相关性排序）。
+                # 截断回 TOP_K_DENSE：保持稠密路召回深度语义一致，避免多视角把候选池放大数倍，
+                # 也让下游 _rank_of 给出的 dense_rank 落在稳定区间。
+                merged = _rrf_multi([dense] + list(view_results), k=settings.RRF_K)
+                dense = merged[:dense_k]
+                stages.append(StageInfo(
+                    name="multi_query", elapsed_ms=0,
+                    detail=f"{len(views)} 视角扩展并入 dense：{'、'.join(views)}",
+                ))
+            except Exception as exc:  # noqa: BLE001 - 增强路失败保留原 dense
+                logger.warning("multi_query_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                obs.degrade("multi_query_failed", fallback="original_dense",
+                            error=type(exc).__name__)
+                stages.append(StageInfo(
+                    name="multi_query", elapsed_ms=0,
+                    detail=f"多视角召回失败，沿用原 dense：{type(exc).__name__}",
+                ))
 
         # 1.6) HyDE 假设文档召回（独立可关）：作为额外一路并入 dense。
         # 与多查询扩展互补——后者靠词面概念词，HyDE 靠模型生成的"像论文"的片段。
-        hyde_hits, hyde_document = await self._hyde_dense_recall(
-            query, list(paper_ids) if paper_ids else None, stages
-        )
+        hyde_hits, hyde_document = [], ""
+        if vector_ok:
+            hyde_hits, hyde_document = await self._hyde_dense_recall(
+                query, list(paper_ids) if paper_ids else None, stages
+            )
         if hyde_hits:
             dense = _rrf_multi([dense, hyde_hits], k=settings.RRF_K)[:dense_k]
 
-        # 2) BM25 稀疏召回
+        # 2) BM25 稀疏召回；向量路已经挂了时，这一路是唯一证据来源，失败必须可见
         t = time.perf_counter()
-        sparse = await asyncio.to_thread(
-            self.c.bm25.search, sparse_query, sparse_k, list(paper_ids) if paper_ids else None
-        )
+        try:
+            sparse = await asyncio.to_thread(
+                self.c.bm25.search, sparse_query, sparse_k, list(paper_ids) if paper_ids else None
+            )
+            sparse_detail = f"{len(sparse)} hits"
+        except Exception as exc:  # noqa: BLE001
+            sparse = []
+            sparse_detail = f"稀疏路不可用：{type(exc).__name__}"
+            logger.warning("bm25_recall_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+            obs.degrade("bm25_recall_failed", fallback="no_sparse_evidence",
+                        error=type(exc).__name__)
         stages.append(StageInfo(name="bm25_recall", elapsed_ms=int((time.perf_counter() - t) * 1000),
-                                detail=f"{len(sparse)} hits"))
+                                detail=sparse_detail))
 
         # 3) RRF 融合
         t = time.perf_counter()
@@ -532,24 +574,36 @@ class RetrievalService:
         needs, reason = _needs_adaptive_recall(
             ladder, k, min_evidence=min_evidence, score_threshold=score_threshold
         )
-        if needs and getattr(settings, "ADAPTIVE_RECALL_ENABLED", True):
-            retry, threshold2, noise2, stage = await self._adaptive_recall_round(
-                expanded=expanded,
-                sparse_query=sparse_query,
-                paper_ids=list(paper_ids) if paper_ids else None,
-                settings=settings,
-                anchor=anchor,
-                vec=vec,
-                reason=reason,
-                stages=stages,
-            )
-            stages.append(stage)
+        if needs and vector_ok and getattr(settings, "ADAPTIVE_RECALL_ENABLED", True):
+            try:
+                retry, threshold2, noise2, stage = await self._adaptive_recall_round(
+                    expanded=expanded,
+                    sparse_query=sparse_query,
+                    paper_ids=list(paper_ids) if paper_ids else None,
+                    settings=settings,
+                    anchor=anchor,
+                    vec=vec,
+                    reason=reason,
+                    stages=stages,
+                )
+                stages.append(stage)
+            except Exception as exc:  # noqa: BLE001 - 补召回失败沿用首轮
+                logger.warning("adaptive_recall_failed", extra={"extra_fields": {"err": str(exc)[:200]}})
+                obs.degrade("adaptive_recall_failed", fallback="first_round",
+                            error=type(exc).__name__)
+                stages.append(StageInfo(
+                    name="adaptive_recall", elapsed_ms=0,
+                    detail=f"补召回失败，沿用首轮：{type(exc).__name__}",
+                ))
+                retry, threshold2, noise2 = [], gate_threshold, noise_filtered
             increased = len(retry) > len(ladder)
             higher_top = bool(retry) and retry[0].rerank_score > max_score and len(retry) >= len(ladder)
             if increased or higher_top:
                 adaptive_gain = len(retry) - len(ladder)
                 ladder, gate_threshold, noise_filtered = retry, threshold2, noise2
                 adaptive_recall, adaptive_reason = True, reason
+                obs.degrade("low_confidence_recall", fallback="deeper_reretrieval",
+                            reason_text=reason[:160])
 
         hits = ladder[:k]
         stages.append(StageInfo(
@@ -574,6 +628,31 @@ class RetrievalService:
             or "(no hits)",
             elapsed_ms=sum(s.elapsed_ms for s in stages),
             tags=["online", "retrieve"],
+        )
+
+        # 结构化检索事件：召回条数、精排分阶梯、门控与降级都在这里，
+        # 与 devlog 的「检索全文留痕」互补——这里可以被聚合、可以被告警。
+        obs.emit(
+            "retrieval",
+            query=query[:200],
+            mode=mode,
+            dense_hits=len(dense),
+            sparse_hits=len(sparse),
+            fused=len(fused),
+            candidates=len(ladder),
+            hits=len(hits),
+            rerank_scores=[round(float(h.rerank_score), 4) for h in ladder[:8]],
+            top_rerank_score=round(float(max_score), 4),
+            gate_threshold=round(float(gate_threshold), 4),
+            noise_filtered=noise_filtered,
+            adaptive_recall=adaptive_recall,
+            adaptive_reason=adaptive_reason[:160],
+            adaptive_gain=adaptive_gain,
+            hyde_enabled=bool(hyde_document),
+            l0_kept=int(l0_report.get("kept_papers", 0) or 0) if l0_report else 0,
+            feedback_terms=len(feedback_terms),
+            vector_ok=vector_ok,
+            elapsed_ms=int((time.perf_counter() - started) * 1000),
         )
 
         return RetrievalOutcome(

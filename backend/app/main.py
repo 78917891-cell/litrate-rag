@@ -94,7 +94,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-        expose_headers=["X-Request-ID", "X-Response-Time-Ms"],
+        expose_headers=["X-Request-ID", "X-Response-Time-Ms", "X-Observability-Event-Count"],
     )
     app.add_middleware(SecurityHeadersMiddleware)
 
