@@ -787,6 +787,79 @@ Athina 云端评测（付费且需外网，与"可离线复现"的赛事约束�
 
 ---
 
+## 6.23 借鉴 ragvia：配置指纹、证据胶囊、切块预览与检索门禁（第 39 轮 · 2026-12-13）
+
+**借鉴来源**：`skygazer42/ragvia`，一个企业级 RAG 知识库平台（多租户、RBAC、文档级 ACL、SCIM/SAML、
+Milvus 原生 BM25、30 种解析后端、86 种切块策略、13 类重排器，公开 800 题复测）。**整体借鉴不现实**，
+它的重心是多租户隔离与接入治理，与单机研读助手的场景不重叠。本轮只借 4 个「机制」，
+明确**不借**：多租户 / RBAC / SCIM / SAML（本项目无租户概念）、Milvus 原生 BM25（自研 BM25 已评测过）、
+SPLADE / ColBERT / LTR（要额外模型，降级环境跑不起来）、Dify 兼容层（是它的生态包袱）、Helm / K8s。
+
+1. **检索配置指纹**（`core/fingerprint.py`，`literag.retrieval_config.v1`）：把 **4 组 43 项**
+   「会改变检索/生成结果」的参数规范化后算稳定 hash，连同 `effective_config` 写进响应、检索轨迹、
+   评测报告与证据胶囊。它解决的歧义很具体：预设只记**名字**，改了 `.env` 里的 `RERANK_TOP_K`
+   而预设名不变时，报告里照样写着 `profile=high_quality`——「两份报告能不能比」谁也说不清，
+   现在由 `eval_diff` 机器判定。四条口径：① **白名单制**，只纳入会改变结果的参数，黑名单会让将来新增的
+   `LOG_LEVEL` 之类无关项自动进指纹、造成无谓漂移；② `CACHE_ENABLED` **不进指纹**（缓存只决定要不要重算，
+   命中与否不改变质量口径），`RERANK_DEVICE` 也不进（只决定跑在哪块硬件）；③ 预设名可查但**不进 hash**
+   （行为由参数决定，不由名字决定）；④ 浮点统一 `round(…, 6)`，否则 `0.72` 与 `0.7200000000000001`
+   会算出两个指纹。另配每组的**分组件 hash**：整体变了能立刻看出是哪一组变的。
+2. **证据胶囊与离线校验**（`pipelines/evidence_capsule.py`，`literag.evidence_capsule.v1`）：
+   把一次回答的证据固化成 JSON。`citation_hash` 只钉**证据身份**（论文 / 页码 / 元素类型 / 图号 / 表号 / 片段），
+   `capsule_hash` 由「问题 + 配置指纹 + 全部 citation hash（**顺序敏感**）」派生，并直接取前 16 位做
+   `capsule_id`——于是**同问 + 同配置 + 同证据 = 同 id**，重复跑能判断「这是不是同一次」，不靠随机 uuid 猜。
+   校验时**全部重算**，不信文件里的 hash：实测把第 1 条 snippet 的 `high-resolution` 改成 `high resolution`
+   （只差一个连字符），`capsule-verify` 报 FAIL 并指出 `[E1].citation_hash` 与 `capsule.capsule_hash`
+   两处不匹配，退出码 1。两处刻意的排除：`citation_hash` **不含** score / source_kind / used_images
+   （分数随参数漂移、来源标记是派生值，纳进来胶囊会天天变），`capsule_hash` **不含** generated_at 与 answer
+   （时间戳每次都变、答案受 temperature 影响，纳进来胶囊就不可复现；两者仍作为审计字段保存）。
+3. **切块预览与 A/B 对比**（`pipelines/chunk_preview.py` + `chunking.ChunkParams`）：
+   分块参数原先写死，调 `MAX_CHILD_CHARS` 之前没人知道会切成 33 块还是 90 块、会不会切漏、overlap 浪费多少。
+   现在 `cli preview` 跑**真实分块器**（不是另写一套近似实现，否则预览说好的参数入库后不一样）给出
+   `coverage_ratio` / `overlap_waste_ratio` / `gap_count` / `largest_gap` 与字符分位数，`--compare` 对同一篇论文
+   比两组参数并报 Δ块数 / Δ均长 / Δp90 与块内容 Jaccard（用**多重集**不用集合：重复块是真实缺陷，
+   集合会把「A 有 3 个同文块」压成 1 个）。
+4. **检索质量门禁**（`scripts/retrieval_gate.py` + `tests/retrieval_thresholds.json` +
+   `docs/RETRIEVAL_BASELINE.json`）：只跑检索、不生成、不调模型，用 Recall / Precision / Hit / MRR / nDCG
+   + 弃答率对阈值判定，输出 PASS/FAIL 与退出码，已接进 `verify.py` 作为**第 5 阶段**（用 held_out + 基线对比）。
+   三条口径：① 阈值**按 dev / held_out 分开设**，同一套阈值要么给 held_out 放水、要么误杀；② 阈值文件的
+   键名写错要**直接报错**——门禁照报 PASS 却一条没检查，是最危险的失败方式；③ 上界指标在阈值文件里写作
+   `max_xxx`，让「越小越好」在配置里自解释。基线对比默认容差 0.02，且**指纹不同时明说「不可直接采信」**。
+
+**四个真坑（三个是「指标看着正常、其实量错了」）**：
+
+- **单元粒度不能跟着 `--chunk-size` 变**：切块预览最初拿分块器同一套切句（会合并到 `max_chars`）当「原文单元」，
+  于是同一篇论文在 A 侧算出 11 个单元、B 侧算出 12 个——**覆盖率的分母不同，Δ覆盖率毫无意义**；
+  更糟的是单元比块长时永远判不出覆盖，覆盖率会直接塌成 0。改为以**原文整句**为单元（粒度固定），
+  并给中文补一条「句号后紧跟 CJK 字符也算断句」，否则中文整段只算一个单元。
+- **重叠浪费按整句统计恒报 0**：overlap 是 `last[-overlap:]`，末句超长时带过去的是**半句**，永远对不上整句；
+  而直接比块全文又会把「章节索引头」算成重复（同章节每块都带那个头），把真浪费淹掉。
+  改为量「相邻两块 A 的后缀与 B 的前缀最长共同长度」，先剥索引头再比。
+  实测该篇论文 A 侧（620/93）重复 372 字 / 1752 字正文 = **21.2%**，B 侧（300/60）359 / 1740 = 20.6%。
+- **`overlap` 成了死变量**：给 `ChunkParams` 加「overlap 不得超过半个块长」的钳制时，`build_chunks` 里
+  算出一个 `overlap` 却没人用（下面那行还传着 `p.child_overlap`）。真正该做的是把钳制放进
+  `__post_init__`——预览会把 params 原样打印，钳制若发生在下游，打印出来的就是一组「没真正生效」的数字。
+- **基线对比方向写反**：下界指标（Recall 等）变差是 `before - now` 为正，上界指标（弃答率）变差是
+  `now - before` 为正，写反的后果是「Recall 掉 10 个点仍报无回归」。顺带发现 `max_abstain_rate` 与
+  实测字段 `abstain_rate` 名字不同，基线对比要按「去掉 `max_` 前缀」取值，否则这个指标一条都不检查。
+
+**顺带修的两个口径**：① `_percentile` 原先用 `round(q × (n−1))` 取下标，4 个样本时 p50 会算成 30
+（中位数偏到偏上位置），改为最近秩法 `ceil(q × n) − 1`，p50 回到 20，可手算复核；② 新写的护栏测试
+当场抓出 `EVIDENCE_CAPSULE_ENABLED` / `EVIDENCE_CAPSULE_PERSIST` 命中检索词根却没登记——
+这正是白名单制必须配护栏测试的理由。
+
+**验证**：完整 pytest **650 passed / 3 skipped**（§6.22 当时 554，本轮 +96，新增 4 个测试文件
+`test_fingerprint.py` / `test_evidence_capsule.py` / `test_chunk_preview.py` / `test_retrieval_gate.py`）；
+`cli info` 打印指纹 `literag.retrieval_config.v1 186361f2fe07bb0d`（43 项）；
+`cli preview --compare --chunk-size 300 --overlap 60` 实跑出 A/B 表；
+`cli capsule` 重算 4 条 citation_hash 全 PASS、`capsule-verify` 对篡改文件 FAIL 且退出码 1；
+门禁实测 dev Recall@6 **0.9167** / held_out **0.9375** / 全量 **0.9250**，hit@k 三档均 1.0000，
+弃答率 0.0000，`verify.py` 五阶段 5/5 PASS。
+`docs/EVAL_REPORT.md` **未重跑**（它是加指纹行之前生成的历史报告，`eval_diff` 会如实提示「缺少检索配置指纹、
+Δ 仅作参考」，不补造分数）。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

@@ -79,6 +79,10 @@
 56. **证据来源标记（看图 / 图注）**（借鉴 paper-qa 的 `used_images`）：每条证据与引用都标 `source_kind`（text / figure_image / figure_caption / table / formula）与 `used_images`；插图只有**真被 VLM 读过**才算 `figure_image`，只用了图注文字的一律标 `figure_caption`——避免界面上的缩略图把「读了图注」伪装成「看图得出的结论」（`source-tag-v1`）
 57. **命名配置预设**（借鉴 paper-qa 的 `-s`）：`high_quality` / `fast` / `debug` 三档一键切换整组参数，`.env` 的 `PROFILE` 与 CLI 的 `-s` 走同一套应用逻辑（API 与 CLI 口径一致）；`high_quality` 恒等于默认值、不偷偷改默认行为，三档覆盖同一组键所以叠加不串味，`cli info` 逐项打印被改掉的参数，响应与检索轨迹里也带当前预设
 58. **评测集 dev / held_out 划分**（借鉴 LitQA2 的 train / eval / test）：20 题按类别分层拆 12 / 8，dev 调参、held_out 只在最终验收跑一次且跑完不据此回头改参数；`check_splits.py` 挡住「漏归题 / 一题进两个划分 / 某类在划分里缺席」三种手写 JSON 常犯的错，`evaluate.py --split` 分列跑并在报告里标明本轮跑的是哪个划分
+59. **检索配置指纹**（借鉴 ragvia 的 `config-hash`）：把 4 组 43 项「会改变结果」的参数规范化后算稳定 hash，连同 `effective_config` 写进响应、检索轨迹、评测报告与胶囊。解决的是真歧义——预设只记名字，改了 `.env` 里的 `RERANK_TOP_K` 而预设名不变，报告里照样写着 `profile=high_quality`，「两份报告能不能比」谁也说不清；有指纹后这件事由 `eval_diff` 机器判定。白名单制，`CACHE_ENABLED`（不影响口径）与 `RERANK_DEVICE`（不影响排序）刻意不进指纹，预设名可查也不进 hash（`literag.retrieval_config.v1`）
+60. **证据胶囊与离线校验**（借鉴 ragvia 的 `evidence_capsule`）：把一次回答的证据固化成 JSON——citation 级 hash 只钉「证据身份」（论文 / 页码 / 元素类型 / 图号 / 片段），capsule 级 hash 由「问题 + 配置指纹 + 全部 citation hash（顺序敏感）」派生并直接生成 `capsule_id`，于是同问 + 同配置 + 同证据 = 同 id。校验时全部重算、不信文件里的 hash，把 `high-resolution` 改成 `high resolution` 即 FAIL 并指出是哪条哪字段（退出码 1）；可落盘 `data/capsules/`、可用 `cli capsule / capsule-verify` 回放（`literag.evidence_capsule.v1`）
+61. **切块预览与 A/B 对比**（借鉴 ragvia 的 chunk preview）：入库前先看「这么切会切成什么样」——跑**真实分块器**（不是另写一套近似实现）给出 `coverage_ratio` / `overlap_waste_ratio` / `gap_count` / `largest_gap` 与字符分位数，`--compare` 用同一篇论文对比两组参数并报 Δ块数 / Δ均长 / Δp90 与块内容 Jaccard，`--samples` 直接看前几块正文。口径两处刻意选择：覆盖率以**原文整句**为单元（单元粒度不能随 `--chunk-size` 变，否则 A/B 分母不同、Δ 无意义）；重叠浪费按**块间首尾共同字符**量（按整句重复统计会漏掉被截断的半句，恒报 0）
+62. **检索质量门禁**（借鉴 ragvia 的 Evidence Retrieval Gate）：只跑检索、不生成、不调模型，用 Recall / Precision / Hit / MRR / nDCG + 弃答率对阈值判定，输出 PASS/FAIL 与退出码，已接进 `verify.py` 作为第 5 阶段。阈值按 dev / held_out 分开设（同一套阈值要么给 held_out 放水、要么误杀），阈值键名写错直接报错而不是静默 PASS，报告带配置指纹、指纹不同时基线对比会明说「不可直接采信」；`--write-baseline` 归档 `docs/RETRIEVAL_BASELINE.json`，`--baseline` 检出回归（默认容差 0.02）
 
 ---
 
@@ -566,6 +570,10 @@ python -m app.cli info                                  # 查看运行时能力
 python -m app.cli freshness                             # 数据新鲜度检查（只告警不改数据）
 python -m app.cli ingest ~/papers/a.pdf ~/papers/b.pdf  # 离线导入
 python -m app.cli ask "Figure 3 说明了什么结论？"         # 命令行提问
+python -m app.cli preview --samples                     # 切块预览：入库前先看会切成什么样
+python -m app.cli preview -p <paper_id> --chunk-size 400 --overlap 80 --compare  # 两组参数 A/B
+python -m app.cli capsule <capsule_id>                   # 回放证据胶囊并重算 hash
+python -m app.cli capsule-verify <file.json>             # 校验外部拿到的胶囊是否被改动
 ```
 
 ### 前端
@@ -708,10 +716,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，554 个用例）
+### 8.1 单元测试（pytest，650 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 554 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 650 passed, 3 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -728,7 +736,11 @@ BM25 分词与打分、RRF 融合、多篇均衡、证据预算两级裁剪（�
 **Precision@k / MRR@k / Hit@k / Answer Relevancy（`test_eval_metrics.py`）**、
 **Embedding 身份绑定与元数据点隔离（`test_vector_identity.py`）**、
 **eval-diff 解析、退步判定与 CI 退出码（`test_eval_diff.py`）**、
-**一键验收阶段完整性与失败汇总（`test_verify_release.py`）**。
+**一键验收阶段完整性与失败汇总（`test_verify_release.py`）**、
+**切块预览的覆盖率 / 重叠浪费口径与 A/B 可比性（`test_chunk_preview.py`）**、
+**配置指纹白名单完整性、预设名不进 hash、浮点归一（`test_fingerprint.py`）**、
+**证据胶囊的 hash 边界与篡改检测（`test_evidence_capsule.py`）**、
+**检索门禁的阈值方向、基线回归与口径可比性（`test_retrieval_gate.py`）**。
 
 ### 8.2 检索与生成评测（Naive vs 改进版）
 
@@ -807,7 +819,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 554 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 650 个（pytest；另有 3 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
