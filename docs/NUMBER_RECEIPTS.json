@@ -6,33 +6,39 @@
       "id": "pytest_readme",
       "file": "README.md",
       "pattern": "单元测试 (\\d+) 个",
-      "expected": ["486"],
+      "expected": [
+        "554"
+      ],
       "receipt": {
         "kind": "cmd",
         "command": "python -m pytest backend/tests -q",
         "cwd": ".",
         "expected_exit": 0,
-        "quote": "486 passed"
+        "quote": "554 passed"
       }
     },
     {
       "id": "pytest_application",
       "file": "docs/申报文档.md",
       "pattern": "(\\d+) 个单元测试",
-      "expected": ["486"],
+      "expected": [
+        "554"
+      ],
       "receipt": {
         "kind": "cmd",
         "command": "python -m pytest backend/tests -q",
         "cwd": ".",
         "expected_exit": 0,
-        "quote": "486 passed"
+        "quote": "554 passed"
       }
     },
     {
       "id": "qdrant_points",
       "file": "README.md",
       "pattern": "(\\d+) 条向量文档",
-      "expected": ["33"],
+      "expected": [
+        "33"
+      ],
       "receipt": {
         "kind": "cmd",
         "command": "python backend/scripts/check_qdrant.py --json",
@@ -45,7 +51,11 @@
       "id": "submission_readiness",
       "file": "docs/SUBMISSION_READINESS.md",
       "pattern": "PASS (\\d+) / WARN (\\d+) / BLOCKED (\\d+)",
-      "expected": ["16", "0", "1"],
+      "expected": [
+        "16",
+        "0",
+        "1"
+      ],
       "receipt": {
         "kind": "cmd",
         "command": "python backend/scripts/check_submission.py",
@@ -58,7 +68,10 @@
       "id": "recall_baseline",
       "file": "docs/EVAL_REPORT.md",
       "pattern": "\\| Recall@6 \\| ([\\d.]+) \\| ([\\d.]+) \\|",
-      "expected": ["0.775", "1.000"],
+      "expected": [
+        "0.775",
+        "1.000"
+      ],
       "receipt": {
         "kind": "file",
         "file": "docs/EVAL_REPORT.md",
@@ -69,7 +82,9 @@
       "id": "recall_gain",
       "file": "docs/EVAL_REPORT.md",
       "pattern": "\\| Recall@6 \\| [\\d.]+ \\| [\\d.]+ \\| \\+([\\d.]+)%",
-      "expected": ["29.0"],
+      "expected": [
+        "29.0"
+      ],
       "receipt": {
         "kind": "calc",
         "expression": "(1.000-0.775)/0.775*100",

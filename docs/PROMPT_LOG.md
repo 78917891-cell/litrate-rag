@@ -724,6 +724,69 @@ Athina 云端评测（付费且需外网，与"可离线复现"的赛事约束�
 
 ---
 
+## 6.22 借鉴 paper-qa：RCS、来源标记、命名预设与评测集划分（第 38 轮 · 2026-12-13）
+
+**借鉴来源**：`Future-House/paper-qa`（PaperQA2）。它的主链路是 Search → **Gather Evidence** → Generate，
+其中 Gather Evidence 这一段是本项目原先没有的：取 top-k chunk 后逐个生成「结合当前问题的约 100 词摘要」
+并打分，再用 LLM 重打分筛掉低相关项，最后只用少数摘要生成答案（RCS = Ranking & Contextual Summarization）。
+本轮落地四件事，**刻意不照搬** LiteLLM、agentic ToolSelector、NumpyVectorStore、pickle Docs 与 Docling reader：
+那些是它的工程选型，搬过来只会增加依赖，不会让回答变准。
+
+1. **RCS 语境化摘要 + 相关度 cutoff**（`pipelines/contextual_summary.py`，`rcs-lex-v1`，纯规则零模型）：
+   逐块挑关键句并打 1–10 分，按 `EVIDENCE_RELEVANCE_CUTOFF` 筛，再按 `ANSWER_MAX_SOURCES` 限最终来源数。
+   把 paper-qa 的两个旋钮原样拆开——检索层的 `RERANK_TOP_K` 是**候选数**，`ANSWER_MAX_SOURCES` 是
+   **进答案的来源数**，中间靠 cutoff 筛（对应它的 `evidence_k` ≠ `answer_max_sources`）。
+   **最关键的一处不适配**：paper-qa 的摘要是 LLM 改写出来的，而本项目的 `citation_check` 要求引用 snippet
+   逐字命中证据原文——摘要一旦改过措辞，所有引用会一起判失效。所以这里的关键句**必须是原文句子的子集**
+   （抽取式），只用于筛选、排序与审计，绝不替换进 prompt 的证据原文。
+   打分写成可手算的线性式 `score = 1 + 9 × clamp(0.75 × 词面覆盖率 + 图号命中奖励, 0, 1)`，
+   覆盖率为 0 时正好 1.0 分＝默认 cutoff，即「默认一条都不裁」，与 paper-qa 默认值同口径。
+   全被裁掉时**守底留最高分 1 条**并记 `floor_applied`——RCS 自己不该造出 §6.17 里 P16 那种「预算裁空 → 拒答」。
+2. **证据来源标记（看图 / 图注）**（`pipelines/source_tagging.py`，`source-tag-v1`）：
+   借 paper-qa 多模态摘要里的 `used_images` 标志。本项目的问题更具体：`Citation` 自带 `image_url`，
+   界面上一显示缩略图，读者就会默认「结论来自那张图」；但 VLM 没真读图时（未配置 / 读图失败 / 降级），
+   结论其实只来自图注文字。所以每条证据与引用都标 `source_kind`
+   （`text` / `figure_image` / `figure_caption` / `table` / `formula`）与布尔 `used_images`，
+   插图**只有 `vlm_note` 非空**才算 `figure_image`。必须在 `_enrich_figures` 之后算，早于读图会把所有插图
+   一律降级成图注。
+3. **命名配置预设 `high_quality` / `fast` / `debug`**（`core/profiles.py`，`profile-v1`）：
+   借 paper-qa 的 `-s`。三条硬约束写进模块头——① 三档必须覆盖**同一组键**，否则 `.env` 的 `PROFILE`
+   与 CLI 的 `-s` 叠加时上一个预设设过的值会残留在下一个预设里（串味），这种 bug 运行时极难发现；
+   ② `high_quality` **恒等于今天的默认值**，它是「什么都不改」的参照系，不是「调得更猛」的愿望清单；
+   ③ 预设只动参数不动代码路径，关掉某项就在轨迹里如实写「已关闭」，不做「关了但假装跑了」。
+   应用点放在 `get_settings()` 而不是只在 CLI：`.env` 写 `PROFILE=fast` 时，网页端与 CLI 拿到同一套参数。
+   `profile_report()` 还会核对「名字」与「实际参数」是否一致——直接 `Settings(PROFILE="fast")` 而不走
+   `apply_profile` 时，名字写着 fast、参数全是默认值，这种情况会被标成 `mismatched`，不让响应替一个没生效的预设背书。
+4. **评测集 dev / held_out 划分**（`tests/eval_splits.json` + `scripts/check_splits.py`）：
+   借 LitQA2 的 train / eval / test。20 题按类别分层拆 12 / 8：四类各自按题号取前 3 进 dev、后 2 进 held_out。
+   分层是为了避免「held_out 恰好没有公式题」，按题号而不打乱是为了让任何人都能照规则复现这份划分。
+   `check_splits.py` 专挡三种手写 JSON 常犯的错——漏归题、一题进两个划分、某类在某个划分里缺席，
+   这三种错**在跑评测时都不会报错**，只会让分数悄悄算错。`evaluate.py --split` 分列跑，
+   报告里新增 `## 0.` 小节写明本轮跑的是哪个划分（编号用 0，不动 `eval_diff` 依赖的 `## 1.` / `## 3.`）。
+
+**三个真坑（都是「看着对、跑起来不对」）**：
+
+- **`\b` 在中文里不成立**：图号锚点原本用 `图\s*3\b` 收尾，但 CJK 字符也算 `\w`，「图3的架构」里
+  `3` 后面直接跟汉字，没有词边界 → 中文问法永远命中不了图号。改用 `(?!\d)` 收尾，既修好中文，
+  又挡住「查图3 却命中图30」。
+- **降级回答按位置重编号**：`_compose_degraded_answer` 原先用 `enumerate` 打印 `[E1]…[En]`。
+  分级 / RCS / 预算裁剪后编号会有空洞（E1、E3、E5），按位置重数会打出对不上的编号，
+  而 `parse_citations` 又会把对不上的引用**静默丢掉**——引用看起来「消失」了，实际是编号错位。
+  改为用证据自带的 `citation_ref`。
+- **测试用例自己写错了两次**：`split_sentences` 的第三句只有 9 个字符（低于 `MIN_SENTENCE_CHARS=12`）
+  被当碎片丢掉；`_three_blocks()` 的正文太短，抽不出关键句导致 `key_sentences` 为空。
+  两处都是**用例的期望值错了，不是实现错了**——先按规则手算一遍再断言，比照抄实现跑出来的结果可靠。
+
+**顺带修正的口径**：`select_summaries` 的 `reordered` 原本按裁剪后的 `kept` 算，
+`max_sources=1` 时单元素列表永远「有序」，会把「最优证据其实原本排在最后」这件事藏掉；改为按裁剪前算。
+
+**验证**：完整 pytest **554 passed / 1 skipped**（§6.21 当时 486，本轮 +68，新增 4 个测试文件 68 个用例）；
+`check_splits.py` PASS（20/20 覆盖、无重复、四类在两个划分里都有）；
+`evaluate.py --split dev` 实跑 12 题通过（本机降级环境 Recall@6 = 0.917，与全量 20 题的 1.000 不可直接比较，
+已在该报告里写明不并入指标表）；`cli profiles` / `cli -s fast info` / `cli -s debug` 实测生效。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

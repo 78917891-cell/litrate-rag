@@ -75,6 +75,10 @@
 52. **结构化答案与确定性拒答**（借鉴 Typed RAG）：按问题意图判定 metric / dataset / method / conclusion / general 五型，只抽取该型声明的字段（如 metric → dataset + metric + value），答案优先、证据块兜底，抽不到就进 `missing` 并置 `refused`，**绝不猜数值**；与检索层「没证据所以拒答」严格区分——这是「有证据但字段抽不出来」
 53. **Bad Case 故障模式扩到 P01–P16**：新增「有证据却敷衍作答 / 数值漂移与单位错配 / 引用错配 / 证据预算裁空导致拒答」四类，`TROUBLESHOOTING` 里按实际 Bad Case 补关键词，前 12 类语义与 `ERROR_TYPE_TO_PATTERN` 映射一律不动（`clinic-v1` 口径不变）
 54. **护栏离线评分集**：`backend/tests/guardrail_cases.json` 用声明式用例（id / guard / note / input / expect）覆盖检索拒答、结构化答案、逐句核查三类护栏，`eval_guardrails.py` 一条命令跑完并给通过率，`--json` 可直接接 CI；用例缺失或非法退出码 2，与「用例失败」区分开
+55. **RCS 语境化摘要与相关度 cutoff**（借鉴 paper-qa 的 RCS）：逐块挑关键句并打 1–10 分，按 `EVIDENCE_RELEVANCE_CUTOFF`（默认 1.0 = 全留）筛选，再把最终进答案的来源数限制在 `ANSWER_MAX_SOURCES`——「候选数」与「进答案的来源数」拆成两个旋钮（对应 paper-qa 的 `evidence_k` ≠ `answer_max_sources`）。关键句只用于筛选与审计，**绝不改写证据原文**，否则 `citation_check` 的逐字校验会全线失效；全部低于阈值时守底留最高分 1 条，不让 RCS 自己造出「预算裁空 → 拒答」（`rcs-lex-v1`，纯规则零模型）
+56. **证据来源标记（看图 / 图注）**（借鉴 paper-qa 的 `used_images`）：每条证据与引用都标 `source_kind`（text / figure_image / figure_caption / table / formula）与 `used_images`；插图只有**真被 VLM 读过**才算 `figure_image`，只用了图注文字的一律标 `figure_caption`——避免界面上的缩略图把「读了图注」伪装成「看图得出的结论」（`source-tag-v1`）
+57. **命名配置预设**（借鉴 paper-qa 的 `-s`）：`high_quality` / `fast` / `debug` 三档一键切换整组参数，`.env` 的 `PROFILE` 与 CLI 的 `-s` 走同一套应用逻辑（API 与 CLI 口径一致）；`high_quality` 恒等于默认值、不偷偷改默认行为，三档覆盖同一组键所以叠加不串味，`cli info` 逐项打印被改掉的参数，响应与检索轨迹里也带当前预设
+58. **评测集 dev / held_out 划分**（借鉴 LitQA2 的 train / eval / test）：20 题按类别分层拆 12 / 8，dev 调参、held_out 只在最终验收跑一次且跑完不据此回头改参数；`check_splits.py` 挡住「漏归题 / 一题进两个划分 / 某类在划分里缺席」三种手写 JSON 常犯的错，`evaluate.py --split` 分列跑并在报告里标明本轮跑的是哪个划分
 
 ---
 
@@ -704,10 +708,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，486 个用例）
+### 8.1 单元测试（pytest，554 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 486 passed, 1 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 554 passed, 1 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -803,7 +807,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 486 个（pytest；另有 1 项环境相关 skip）
+- [x] 单元测试 554 个（pytest；另有 1 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
