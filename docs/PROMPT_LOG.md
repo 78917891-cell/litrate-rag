@@ -924,6 +924,37 @@ stress 1、corpus_benchmark 4，另有 1 项真解析器因缺 PyMuPDF skip，�
 
 ---
 
+## 6.25 补上真正的端到端测试（第 41 轮 · 2026-12-17）
+
+**问题**：此前有一个 `test_full_research_flow_end_to_end`，但它先查库里有没有 `ready` 论文，
+样本不足就 `pytest.skip`，而且只串项目、批注、导出、术语表，没有走 RAG 主链路。
+这就是「每个模块都测了，但上传 PDF 到带引用回答这一整条线没人守」。
+
+**新增**：`tests/test_end_to_end.py`，用真实 FastAPI app 和临时数据目录跑完整链路：
+
+1. `/api/v1/health/ready` 检查依赖就绪；
+2. 用 PyMuPDF 现场生成一页真实 PDF，经 `/api/v1/papers` 上传；
+3. 轮询论文详情直到后台 ingest 完成，断言 `n_chunk >= 1`；
+4. 从 `/elements` 和 `/file` 取回版面元素与原始 PDF 字节；
+5. `/api/v1/chat/query` 提问，限定 `paper_ids`，断言证据、引用、trace、
+   配置指纹、引用校验、证据胶囊都非空，且证据只来自这篇论文；
+6. `/api/v1/sessions/{id}` 验证问答落库，刷新后仍在；
+7. 从 devlog 与 observability 事件里验证 ingest / embed / request /
+   retrieval / generation 全链路留痕；
+8. 删除本测试上传的论文，保持测试库干净。
+
+**踩坑**：第一次跑是 `1 skipped`。原因不是测试写错，而是 `.venv` 里没有
+`requirements.txt` 已声明的 `pymupdf`，真实解析器根本起不来。
+跳过不算通过，补装 `pymupdf` 后重跑才是 `1 passed`。
+安装时 `pymupdf 2.x` 的 63 MB wheel 在慢网下超时中断，
+改用 `pip install --no-deps "pymupdf>=1.24,<2"` 的 19.8 MB wheel 成功。
+
+**验证**：单测 `tests/test_end_to_end.py` **1 passed in 1.44s**；
+全量 pytest **674 passed / 2 skipped**（672 → +2：新增端到端 1 项，
+补装 PyMuPDF 后原真解析器测试从 skipped 变 passed）。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

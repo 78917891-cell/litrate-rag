@@ -7,14 +7,14 @@
       "file": "README.md",
       "pattern": "单元测试 (\\d+) 个",
       "expected": [
-        "672"
+        "674"
       ],
       "receipt": {
         "kind": "cmd",
         "command": "python -m pytest backend/tests -q -p no:cacheprovider",
         "cwd": ".",
         "expected_exit": 0,
-        "quote": "672 passed"
+        "quote": "674 passed"
       }
     },
     {
@@ -22,14 +22,14 @@
       "file": "docs/申报文档.md",
       "pattern": "(\\d+) 个单元测试",
       "expected": [
-        "672"
+        "674"
       ],
       "receipt": {
         "kind": "cmd",
         "command": "python -m pytest backend/tests -q -p no:cacheprovider",
         "cwd": ".",
         "expected_exit": 0,
-        "quote": "672 passed"
+        "quote": "674 passed"
       }
     },
     {
@@ -52,16 +52,16 @@
       "file": "docs/SUBMISSION_READINESS.md",
       "pattern": "PASS (\\d+) / WARN (\\d+) / BLOCKED (\\d+)",
       "expected": [
-        "16",
+        "15",
         "0",
-        "1"
+        "2"
       ],
       "receipt": {
         "kind": "cmd",
         "command": "python backend/scripts/check_submission.py",
         "cwd": ".",
         "expected_exit": 1,
-        "quote": "PASS 16 / WARN 0 / BLOCKED 1"
+        "quote": "PASS 15 / WARN 0 / BLOCKED 2"
       }
     },
     {

@@ -724,10 +724,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，672 个用例）
+### 8.1 单元测试（pytest，674 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 672 passed, 3 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 674 passed, 2 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -748,7 +748,8 @@ BM25 分词与打分、RRF 融合、多篇均衡、证据预算两级裁剪（�
 **切块预览的覆盖率 / 重叠浪费口径与 A/B 可比性（`test_chunk_preview.py`）**、
 **配置指纹白名单完整性、预设名不进 hash、浮点归一（`test_fingerprint.py`）**、
 **证据胶囊的 hash 边界与篡改检测（`test_evidence_capsule.py`）**、
-**检索门禁的阈值方向、基线回归与口径可比性（`test_retrieval_gate.py`）**。
+**检索门禁的阈值方向、基线回归与口径可比性（`test_retrieval_gate.py`）**、
+**真实 PDF 从上传到引用答案的端到端主链路（`test_end_to_end.py`）**。
 
 ### 8.2 检索与生成评测（Naive vs 改进版）
 
@@ -827,7 +828,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 672 个（pytest；另有 3 项环境相关 skip）
+- [x] 单元测试 674 个（pytest；另有 2 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
