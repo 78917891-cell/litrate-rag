@@ -11,21 +11,26 @@
 运行（用项目 .venv）：
     .venv/Scripts/python.exe tools/build_whiteboard_clip.py
 
-依赖：Pillow（venv 已装）+ ffmpeg。ffmpeg 按以下顺序自动探测：
-    1) 环境变量 FFMPEG
-    2) 常见安装路径（EVCapture / DuMate / TRAE SOLO）
-    3) PATH 里的 ffmpeg
+依赖：Pillow + numpy（venv 已装）+ ffmpeg + edge-tts（TTS 旁白用）。
+ffmpeg 按以下顺序自动探测：环境变量 FFMPEG → 常见路径 → PATH。
+edge-tts 需要联网连微软语音服务；装不上或断网时加 --no-audio 出无声版。
 
 可选参数：
     --fps 24          帧率
     --duration 30     时长（秒）
     --out 路径        输出 MP4 路径
+    --voice 声音      edge-tts 声音名，默认 zh-CN-YunxiNeural（男声）
+    --no-audio        不生成旁白（断网兜底）
     --keep-frames     保留中间 PNG 帧目录（默认删）
+
+诚信提示：旁白是 TTS 合成音，不是真人现场讲解。竞赛演示里不要把它说成"我自己讲的"——
+项目本身就是反自证的，别在声音上自相矛盾。真人录音信任度更高，见 docs/DEMO_SCRIPT.md §0.5。
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
 import shutil
 import subprocess
@@ -179,6 +184,8 @@ def main() -> int:
     ap.add_argument("--fps", type=int, default=24)
     ap.add_argument("--duration", type=float, default=30.0)
     ap.add_argument("--out", type=Path, default=ROOT / "demo" / "Literag_白板段_30s.mp4")
+    ap.add_argument("--voice", default="zh-CN-YunxiNeural", help="edge-tts 声音名")
+    ap.add_argument("--no-audio", action="store_true", help="不生成 TTS 旁白（断网兜底）")
     ap.add_argument("--keep-frames", action="store_true")
     args = ap.parse_args()
 
@@ -193,12 +200,40 @@ def main() -> int:
 
     out = args.out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
+
+    # ---- TTS 旁白（与画面并行，1.5s 后开始，留出起手写字的画面）----
+    audio = ROOT / "output" / "whiteboard_narration.mp3"
+    audio_ok = False
+    if not args.no_audio:
+        try:
+            import edge_tts
+            text = ("读论文难在三件事：版面乱、图表丢、引用假。我的做法是先把版面解析出来，"
+                    "图让 VLM 转成图注进文本索引，回答时再把原图送回 VLM 校验——"
+                    "这样不用 ColPali 那种重型视觉索引，显存吃得消，图表也能读懂。"
+                    "最后每个答案都带引用，能跳回 PDF 原页。")
+
+            async def synth() -> None:
+                communicate = edge_tts.Communicate(text, args.voice)
+                await communicate.save(str(audio))
+
+            print(f"生成 TTS 旁白（{args.voice}）→ {audio}")
+            asyncio.run(synth())
+            audio_ok = audio.exists() and audio.stat().st_size > 0
+        except Exception as exc:  # 断网 / 未装 edge-tts 时降级为无声版
+            print(f"[WARN] TTS 旁白生成失败（{type(exc).__name__}: {exc}），改用无声版。")
+            audio_ok = False
+
     cmd = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-framerate", str(args.fps), "-i", str(frames / "f%05d.png"),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
-        "-movflags", "+faststart", str(out),
     ]
+    if audio_ok:
+        cmd += ["-i", str(audio),
+                "-af", "adelay=1500:all=1,volume=1.0",
+                "-c:a", "aac", "-b:a", "192k"]
+    cmd += ["-t", str(args.duration),
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+            "-movflags", "+faststart", str(out)]
     print("编码 MP4 →", out)
     subprocess.run(cmd, check=True)
 
@@ -206,9 +241,11 @@ def main() -> int:
         shutil.rmtree(frames, ignore_errors=True)
 
     size_mb = out.stat().st_size / 1024 / 1024
-    print(f"完成：{out}（{size_mb:.2f} MB）")
-    print("提示：本片段为白板讲解动画，无人声旁白；口播词见 docs/DEMO_SCRIPT.md §0.5，"
-          "在剪辑软件里配你的录音即可。")
+    print(f"完成：{out}（{size_mb:.2f} MB，{'含 TTS 旁白' if audio_ok else '无声版'}）")
+    if audio_ok:
+        print("诚信提示：旁白为 TTS 合成音（非真人现场讲解），竞赛演示不要说成'我自己讲的'。")
+    else:
+        print("提示：本片段无旁白，口播词见 docs/DEMO_SCRIPT.md §0.5，可在剪辑软件里配音。")
     return 0
 
 
