@@ -9,6 +9,22 @@
 仓库地址：https://github.com/78917891-cell/litrate-rag.git
 本地提交与 `v1.0.0` / `v1.1.0` / `v1.2.0` 三个 tag 已就位；仓库公开性与评审权限由作者在平台侧确认。
 
+## 系统一览
+
+**系统架构** —— 版面解析、VLM 读图、混合检索、引用溯源四层如何串起来：
+
+![系统架构图](docs/images/fig1_arch.png)
+
+**检索链路** —— 一次提问从查询改写到证据入生成，每一步都留 trace：
+
+![RAG 检索链路图](docs/images/fig3_flow.png)
+
+**评测效果** —— 20 题上 Naive RAG 与改进版逐指标对比（数字来自 `docs/EVAL_REPORT.md`）：
+
+![评测效果图](docs/images/fig2_effect.png)
+
+> 三张图的来源与再生成方法见 [`docs/images/README.md`](docs/images/README.md)；均为真实数据渲染或真机截图，无示意图。
+
 ---
 
 ## 1. 解决什么痛点
