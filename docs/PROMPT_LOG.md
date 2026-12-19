@@ -955,6 +955,36 @@ stress 1、corpus_benchmark 4，另有 1 项真解析器因缺 PyMuPDF skip，�
 
 ---
 
+## 6.26 交赛材料数字与 GitHub 首屏订正（第 42 轮 · 2026-12-19）
+
+**统一三个数字**：作品介绍文档里三处旧口径与仓库现状不一致。按当前源码重新核算并统一：
+
+- 核心源码 `99 个文件 / 15072 行` → `118 个文件 / 20459 行`
+  （`backend/app/**/*.py` 90 个 + `frontend/app/components/lib` 28 个；不含 node_modules/.next）
+- 后端接口 `49 个` → `48 个`（`app/api/routes` 下路由装饰器实测）
+- 单元测试 `369 项` → `674 项`（全量 pytest 实测 674 passed / 2 skipped）
+
+**删附录假索引**：删除桌面 Word 版“附：关键文件索引”整节。那张表引用了
+`核心源码/`、`scripts/smoke_e2e.py`、`scripts/make_doc_figures.py` 这类已不存在或从未入库的路径，
+是典型的“看起来有出处、实际不可核对”。静态目录里的同一条目一并删除，并按最新标题重建 TOC。
+
+**补 held-out 分数与实测环境**：在 §3.4 后补入检索质量门禁 held_out 实测：
+8 题、k=6、配置指纹 `186361f2fe07`，Recall@6 0.9375、Hit@6 1.0000、MRR@6 0.7708、
+nDCG@6 0.7883、Precision@6 0.1875、弃答率 0.0000，六项阈值 PASS 且与基线同指纹无回归。
+同时标注实测环境：Windows / Python 3.13.14 / FastAPI 0.165.2 / Pydantic 2.14.4 /
+PyMuPDF 1.28.2 / qdrant-client 1.20.0（server）/ httpx 0.29.0 / Node v22.23.4；
+运行时 hash embedding、passthrough reranker、stub LLM、degraded=True、Qdrant 33 点。
+
+**修 GitHub 首屏**：README 首屏补 GitHub 仓库地址，§9.1 中“本地仓库当前无远程地址”改为
+“GitHub 远程已配置，公开性/评审权限由作者在平台侧确认”；申报文档同口径同步。
+作品介绍 PDF 由修订后的 Word 重新导出，15 页 / 4.31MB。
+
+**验证**：Word 回查旧数字 0 命中、新数字与新增段落各就位，假附录 0 命中；
+PDF 回查 15 页，118/20459/48/674 与 held_out 分数均命中；
+`check_numbers.py` **PASS 6 / WARN 0 / BLOCKED 0**。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）
