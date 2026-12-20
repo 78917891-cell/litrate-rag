@@ -111,3 +111,5 @@ python -m app.cli consistency-sweep ../README.md ../docs/NATURE_SKILLS_BORROW.md
   `test_prompt_versions.py` +1（v1.4 规则与档案）、`test_preset.py` +1（第 6 个预设五环）。
 - 全量 pytest：**744 passed / 2 skipped**（第一批 713 + 本轮 31），零回归。
 - `verify.py` 5/5；`check_numbers.py` PASS 6 / WARN 0 / BLOCKED 0。
+
+> 逐步命令与实际输出见上手教程 `docs/教程_Nature论文写法.md`（§2–§6 覆盖 Prompt v1.4、预设、写作检查、文档扫描与全量验收）。
