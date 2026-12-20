@@ -8,6 +8,8 @@
   score-papers       文献六维评分（30→5 粗筛）
   verify-refs        参考文献元数据核验（离线 + 可选 Crossref）
   deep-read          深读协议结构化检查
+  writing-review     Nature 写作规范检查（主张校准 / hedge 对齐 / 证据链 / 数值精度）
+  consistency-sweep  项目文档一致性扫描（术语变体 / 数值精度 / 等值单位）
 """
 from __future__ import annotations
 
@@ -108,3 +110,56 @@ def cmd_deep_read(args) -> int:
         print(f"  [{v.verdict}] {v.component}")
     _emit(report.to_dict(), args.out)
     return 0
+
+
+def cmd_writing_review(args) -> int:
+    from app.pipelines.nature_writing import review_writing
+
+    text = _read_text(args.text)
+    evidence = _read_text(args.evidence) if getattr(args, "evidence", "") else None
+    report = review_writing(text, evidence=evidence, require_chain=bool(args.require_chain))
+    chain = " / ".join(f"{k}={v}" for k, v in report.chain_status.items())
+    print(f"写作规范检查：{len(report.findings)} 项发现；证据链 {chain}")
+    for f in report.findings:
+        print(f"  [{f.severity}] {f.code}: {f.detail}")
+    _emit(report.to_dict(), args.out)
+    return 0
+
+
+def cmd_consistency_sweep(args) -> int:
+    from app.pipelines.doc_consistency import (
+        DEFAULT_TERM_GROUPS,
+        DOC_CONSISTENCY_VERSION,
+        parse_term_group,
+        run_consistency_checks,
+    )
+
+    sources = {
+        str(p): Path(p).read_text(encoding="utf-8", errors="replace")
+        for p in args.paths
+    }
+    groups: dict[str, tuple[str, ...]] = {} if args.no_default_term_groups else dict(DEFAULT_TERM_GROUPS)
+    for raw in getattr(args, "term_group", None) or []:
+        try:
+            name, variants = parse_term_group(raw)
+        except ValueError as exc:
+            raise SystemExit(f"--term-group 非法：{exc}") from exc
+        groups[name] = variants
+
+    findings = run_consistency_checks(sources, groups)
+    payload = {
+        "version": DOC_CONSISTENCY_VERSION,
+        "files": list(sources),
+        "findings": [f.to_dict() for f in findings],
+    }
+    if args.out:
+        _emit(payload, args.out)
+    elif getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"文档一致性扫描：{len(sources)} 个文件，{len(findings)} 项待核对（警告不代表必须改写）")
+        for f in findings:
+            print(f"  [{f.code}] {f.message}")
+            for e in f.evidence[:3]:
+                print(f"    {e}")
+    return 1 if findings and getattr(args, "fail_on_findings", False) else 0

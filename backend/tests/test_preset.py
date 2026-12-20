@@ -10,10 +10,20 @@ from app.pipelines.prompts import (
 
 
 class TestPresetCatalog:
-    def test_exactly_five_presets(self):
-        assert len(PRESETS) == 5
-        ids = {"full_reading", "ablation", "related_work", "pros_cons", "bilingual"}
+    def test_exactly_six_presets(self):
+        assert len(PRESETS) == 6
+        ids = {"full_reading", "ablation", "related_work", "pros_cons", "bilingual",
+               "nature_reading"}
         assert set(PRESETS.keys()) == ids
+
+    def test_nature_preset_follows_evidence_chain(self):
+        p = get_preset("nature_reading")
+        assert p is not None
+        assert "缺口" in p.prompt and "边界" in p.prompt and "意义" in p.prompt
+        addendum = p.answer_addendum
+        for role in ("Gap", "Design", "Discovery", "Boundary", "Payoff"):
+            assert role in addendum
+        assert "may/suggest" in addendum and "does/shows" in addendum
 
     def test_each_preset_has_required_fields(self):
         for p in PRESETS.values():
@@ -23,7 +33,7 @@ class TestPresetCatalog:
 
     def test_list_presets_exposes_public_fields_only(self):
         items = list_presets()
-        assert len(items) == 5
+        assert len(items) == 6
         for it in items:
             assert set(it.keys()) == {"id", "label", "hint", "prompt"}
             assert "answer_addendum" not in it  # 后端内部使用，不外泄

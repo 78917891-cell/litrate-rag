@@ -985,6 +985,45 @@ PDF 回查 15 页，118/20459/48/674 与 held_out 分数均命中；
 
 ---
 
+## 6.27 借鉴 nature-skills 的论文写法：Prompt v1.4、Nature 预设、写作检查与文档一致性（第 43 轮 · 2026-12-20）
+
+**来源**：`Yuan1z0825/nature-skills` 的 `nature-writing`（stance / nature-abstract / output-format）
+与 `nature-shared`（consistency-sweep / terminology-ledger / check_consistency.py）。
+第一轮（§6.17 前后）已借鉴四项研究辅助机制；本轮只取"Nature 论文怎么写"的表达约束与一致性检查，
+不照搬 Skill 包的 SKILL.md / manifest 形态。
+
+**落地的四件事**：
+1. **默认答案 Prompt 升到 v1.4**（`pipelines/prompts.py`）：四段输出骨架不动，新增第 7–11 条——
+   主张校准（证据 `may/suggest` 不得升级为 `does/proves`；无依据禁用 first ever / unprecedented /
+   首次 / 革命性 / 必然 / 所有场景）、证据链五环（缺口→做法→发现→证据边界→意义）、
+   数值一致（同一指标统一小数位）、术语一致（同一概念同一写法，首次给英文）、
+   边界声明（写清适用数据/设置/条件）。`api/routes/prompts.py` 同步登记 v1.4 档案，
+   并把 v1.2/v1.3 残留的 `status="current"` 冗余改为 archived。
+2. **第 6 个研读预设 `nature_reading`**：答案按证据链五环分节，要求主张强度与证据一致、
+   同一数值全文统一小数位；缺失环节明写"证据中未提及"。
+3. **写作规范检查器**（`pipelines/nature_writing.py` + `cli writing-review`）：四项离线检查——
+   overclaim 词表、hedge 对齐（复用 `evidence_boundary.check_modality`，不重复造词表）、
+   证据链五环状态、同一数值不同小数位；只报 warning 供核对，不自动改写答案。
+4. **项目文档一致性扫描**（`pipelines/doc_consistency.py` + `scripts/check_doc_consistency.py` +
+   `cli consistency-sweep`）：术语变体（默认 self-reference 与 standard-deviation，支持
+   `--term-group NAME=写法1|写法2`）、数值精度、等值长度单位；跳过 Markdown 围栏与 LaTeX 注释。
+
+**本轮踩的坑**：
+- 数值精度正则初版 `(?<![\w.])(\d+\.\d+)(?![\w.])` 漏掉句末小数：`0.775.` 的尾随句号被
+  `(?![\w.])` 排除，单测 `test_numeric_precision_variant_flagged` 报 `assert 0 == 1`。
+  改为 `(?!\w|\.\d)` 后既能抓 `0.775.`，又仍排除 `1.2.3` 这类版本号。
+- 文档一致性扫描首次在 12 个文档上跑出 14 项待核对（2 项术语变体来自 README 自己介绍默认术语组，
+  12 项为数值精度），逐项看上下文后多为"同值不同口径"：
+  `206`（计数）与 `206.0s`（视频时间戳）、`0.80`（逐题数值保真）与 `0.800`（分题型 Recall@6）、
+  `29` 与 `+29.0%` 等。这验证了 nature-skills 的定位——机械扫描只负责"计数并给出上下文"，
+  改不改必须人工判断，切勿自动统一。
+
+**验证**：完整 pytest **744 passed / 2 skipped**（原 713 + 本轮 31）；
+`verify.py` 5/5；`check_numbers.py` PASS 6 / WARN 0 / BLOCKED 0；
+`check_submission.py` PASS 15 / WARN 0 / BLOCKED 2（工作区 `output/` 未跟踪 + 公开视频链接待填）。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

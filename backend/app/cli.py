@@ -505,6 +505,18 @@ def cmd_deep_read(args) -> int:
     return impl(args)
 
 
+def cmd_writing_review(args) -> int:
+    from app.cli_research import cmd_writing_review as impl
+
+    return impl(args)
+
+
+def cmd_consistency_sweep(args) -> int:
+    from app.cli_research import cmd_consistency_sweep as impl
+
+    return impl(args)
+
+
 def main() -> int:
     load_env_file()
     from app.core.profiles import PROFILE_NAMES
@@ -595,6 +607,24 @@ def main() -> int:
     p_dr.add_argument("--component", default="", help="要判承重的组件名，逗号分隔")
     p_dr.add_argument("--out", default="", help="检查报告 JSON 路径")
     p_dr.set_defaults(func=cmd_deep_read)
+
+    p_wr = sub.add_parser("writing-review", help="Nature 写作规范检查（主张校准/hedge 对齐/证据链/数值精度）")
+    p_wr.add_argument("text", help="待检查文本文件（答案/研读报告/文档段落）")
+    p_wr.add_argument("--evidence", default="", help="可选：证据原文文件，提供则做 hedge 对齐检查")
+    p_wr.add_argument("--require-chain", action="store_true", help="把证据链五环缺失也算发现")
+    p_wr.add_argument("--out", default="", help="检查报告 JSON 路径")
+    p_wr.set_defaults(func=cmd_writing_review)
+
+    p_cs = sub.add_parser("consistency-sweep", help="项目文档一致性扫描（术语变体/数值精度/等值单位）")
+    p_cs.add_argument("paths", nargs="+", help="待扫描的文档文件（Markdown/TeX/纯文本）")
+    p_cs.add_argument("--term-group", action="append", default=[], metavar="NAME=写法1|写法2",
+                      help="补充项目专用术语组，可重复")
+    p_cs.add_argument("--no-default-term-groups", action="store_true",
+                      help="关闭内置术语组（this study/... 与 standard deviation/SD/Std）")
+    p_cs.add_argument("--json", action="store_true", help="把完整结果打到 stdout")
+    p_cs.add_argument("--fail-on-findings", action="store_true", help="有待核对项时返回退出码 1")
+    p_cs.add_argument("--out", default="", help="把结果写成 JSON 文件")
+    p_cs.set_defaults(func=cmd_consistency_sweep)
 
     args = parser.parse_args()
     return args.func(args)

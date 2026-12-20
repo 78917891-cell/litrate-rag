@@ -46,7 +46,7 @@
 4. **图表问答**：问 Figure 3，回答同时给出 原图 + 文字解读 + 页码引用
 5. **多篇论文横向对比**：自动生成对比表格与论文卡片
 6. **引用溯源**：回答末尾标注【论文 + 页码 + Figure 编号】，点击直达 PDF 页面
-7. **研读预设模板**：5 个一键研究任务（全文精读报告 / 消融实验分析 / 相关工作梳理 / 优缺点与局限 / 中英文双语），一键切换答案结构与检索聚焦
+7. **研读预设模板**：6 个一键研究任务（全文精读报告 / 消融实验分析 / 相关工作梳理 / 优缺点与局限 / 中英文双语 / Nature 式论证研读），一键切换答案结构与检索聚焦
 8. **开发日志页**：记录每次模型调用的 Prompt / 输出 / 模型 / 耗时（赛事硬性要求）
 9. **导出**：对话可导出 Markdown / Word(.docx) / PDF；论文可一键导出 **BibTeX** 引用条目（⭐ 亮点，可被 Zotero 直接导入）
 10. **SSE 流式输出**：meta（检索轨迹 / 冲突提示 / 降级标记）→ delta 增量 → done（完整引用），前端逐字渲染
@@ -74,7 +74,7 @@
 32. **反馈闭环进入检索**（借鉴 Retrieval with Feedback Loop）：近期 ≥2 条相似差评共同认可的检索词只追加到 BM25 查询，30 天窗口自然过期；单条反馈不永久污染检索，复用的词与相似反馈数在轨迹面板可查
 33. **扩展引用锚点联动**：除 `Fig./Table/Eq.` 外，正文中的 `Sec.4.2 / §5.1 / 第 3 章 / Appendix A / 附录 B` 也抽成锚点，提问章节/附录时同步抬升引用句与被引用段落，纯规则实现
 34. **按问题动态选图**：回答阶段不再固定取前 3 张图，而是按问题词面重合与图号命中给图证据打分排序；上限由 `MAX_VLM_FIGURES_PER_ANSWER` 控制（默认 5），无 VLM 时自动跳过
-35. **Agentic 证据充分性门禁**：LLM 审查现有证据是否足以回答；不足时改写查询二次检索并按 `chunk_id` 去重合并，无 API Key / 调用失败时沿用原证据，回答链路零中断（该判断 Prompt 独立版本 `agentic-v1`，答案 Prompt 仍为 v1.3）
+35. **Agentic 证据充分性门禁**：LLM 审查现有证据是否足以回答；不足时改写查询二次检索并按 `chunk_id` 去重合并，无 API Key / 调用失败时沿用原证据，回答链路零中断（该判断 Prompt 独立版本 `agentic-v1`，答案 Prompt 仍为 v1.4）
 36. **逐条证据分级与拒答**（借鉴 Corrective RAG / Typed RAG）：每条 [E*] 判 relevant / ambiguous / irrelevant，只剔除无关证据；分级后无证据则确定性拒答、不调用生成模型，stub / 解析失败一律保留原证据（Prompt 独立版本 `grading-v1`）
 37. **引用逐字校验**：答案的每条 Citation 其 snippet 必须命中证据原文，否则丢弃并写入 `citation_check` 报告与检索轨迹，防止失效引用冒充出处
 38. **数字收据自检**：`docs/NUMBER_RECEIPTS.json` 登记关键数字的 cmd / file / calc 凭据，`check_numbers.py` 重跑或校验，自动发现「文档写旧数字、代码已变」的不一致
@@ -110,6 +110,10 @@
 68. **文献六维评分**（借鉴 nature-skills 的 `scoring-system`）：`score-papers` 命令做 30→5 粗筛，权重 35/20/15/10/10/10，主题分 <10 一票否决（顶刊但不相关照样淘汰），总分一律本地重算不信外部传入。信号由可核验的文本特征驱动，不靠模型自由发挥（`paper-scoring-lex-v1`）
 69. **参考文献元数据核验**（借鉴 nature-skills 的 `nature-ref-verifier`）：`verify-refs` 命令查 DOI 格式/卷年冲突/页码漂移/作者异常/文章号形近数字，置信度四级；默认纯离线，Crossref 降为可选 `--online`，断网自动回退离线结论，现场演示不靠网络（`ref-verifier-lex-v1`）
 70. **深读协议检查**（借鉴 nature-skills 的 `deep-reading-protocol`）：`deep-read` 命令输出重建清单、承重判断（load-bearing/contributing/decoration/not-established）、公式微例检查三项结构化结果；承重只看提到该组件的句子，一处消融不会误判所有组件；只给检查项与槽位名、不代写报告正文，避免 AI 味（`deep-reading-lex-v1`）。四项来源与不做范围见 `docs/NATURE_SKILLS_BORROW.md`
+71. **Nature 写作规范检查**（借鉴 nature-skills 的 `stance` / `nature-abstract` / `consistency-sweep`）：`writing-review` 命令查四件事——主张校准（无依据的 first ever / unprecedented / 首次 / 必然 / 所有场景）、hedge 对齐（复用证据边界的语气判定：证据 `may/suggest`，结论不得写成 `does/shows`）、证据链五环（gap→design→discovery→boundary→payoff）、同一数值不同小数位；只提示待核对、不自动改写（`nature-writing-lex-v1`）
+72. **答案 Prompt v1.4（Nature 写法）**：默认系统提示新增 5 条——主张校准、证据链五环、数值一致、术语一致、边界声明；证据 `may` 不得升级为 `does`，无依据不写“首次/革命性/必然”，把 Prompt 从“防幻觉 + 公式渲染”推进到“表达强度与证据对齐”（`PROMPT_VERSION = "v1.4"`）
+73. **Nature 式论证研读预设**：第 6 个研读预设 `nature_reading`，按「缺口→做法→发现→证据边界→意义」五环组织答案，要求主张强度与证据一致、同一数值全文统一小数位
+74. **项目文档一致性扫描**（借鉴 nature-skills 的 `consistency-sweep`）：`python backend/scripts/check_doc_consistency.py`（或 `cli consistency-sweep`）对 README 与 `docs/*.md` 做三类机械扫描——术语变体（默认 `this study/this work/this paper/this article` 与 `standard deviation/SD/Std`，支持 `--term-group` 自定义）、同一数值不同小数位、等值长度混用单位；只报待核对不自动改写（`doc-consistency-lex-v1`）。首次扫描 12 个文档得到 14 项待核对：2 项术语变体来自 README 自身介绍默认术语组、12 项数值精度多为不同口径的同值（如视频时间戳 `206.0s` 与计数 `206`），按“警告需人工看上下文”处理，不强行统一
 
 ---
 
@@ -506,12 +510,12 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000   # 重启服务
 ### 5.5.6 验收清单
 
 后端接口（应全部返回 JSON；无 Key 时 `system/capabilities` 的 `degraded` 为 `"True"`，
-`prompt_version` 为 `v1.3`）：
+`prompt_version` 为 `v1.4`）：
 
 ```bash
 curl -s http://127.0.0.1:8000/api/v1/system/capabilities | python -m json.tool
 curl -s http://127.0.0.1:8000/api/v1/papers               | python -m json.tool
-curl -s http://127.0.0.1:8000/api/v1/prompts/current      | python -m json.tool   # 期望 version = "v1.3"
+curl -s http://127.0.0.1:8000/api/v1/prompts/current      | python -m json.tool   # 期望 version = "v1.4"
 ```
 
 前端 8 个导航页（应全部 200）：
@@ -562,7 +566,7 @@ curl -s -X POST http://127.0.0.1:8000/api/v1/compare \
 | `backend/scripts/evaluate.py` | 存在 | 评测报告用此脚本，见 8.2 |
 | `demo/*.mp4`（演示视频源文件） | 在工作区提供，但 `.gitignore` 已排除，不在 git 版本库 | 按赛事要求交的是公开视频平台链接（见 9.2），本地 MP4 无需入库；干净 clone 不含视频属正常 |
 
-> 当前生效 Prompt 版本为 **`v1.3`**（代码常量 `backend/app/pipelines/prompts.py:11`），以 `/api/v1/prompts/current` 返回值为准。
+> 当前生效 Prompt 版本为 **`v1.4`**（代码常量 `backend/app/pipelines/prompts.py:11`），以 `/api/v1/prompts/current` 返回值为准。
 
 ---
 
@@ -747,10 +751,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，713 个用例）
+### 8.1 单元测试（pytest，744 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 713 passed, 2 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 744 passed, 2 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -851,13 +855,13 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 713 个（pytest；另有 2 项环境相关 skip）
+- [x] 单元测试 744 个（pytest；另有 2 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
   - 旧版 `demo/Literag演示视频.mp4`（1280×720 / 4 分 08 秒）保留作迭代对照，不满足 2.3 的 1080p / 5–8 分钟 / ≥2 分钟 AI 协同要求，不建议作为比赛提交版本。
 - [x] `docs/技术文档.pdf` —— 系统技术文档（PDF / 25 页，≤30 页）：意图控制策略、Prompt 模板全解与 v1.0→v1.3 演进、上下文组装与 Token 预算、架构设计、五条流水线端到端数据流、降级矩阵、可复现性论证、局限与诚实性声明；中文无乱码。
-- [x] `docs/PROMPT_HISTORY_SNAPSHOT.md` —— Prompt 版本历史快照（928 行 / 5 条核心功能迭代链，含逐字提问、AI 修改建议与引导修复 Bug 的过程），与代码常量 `PROMPT_VERSION = v1.3` 对齐；采用 L1 逐字 Prompt / L2 逐字用户指令 / L3 事后总结三级证据分级，明确不伪造逐轮对话。
+- [x] `docs/PROMPT_HISTORY_SNAPSHOT.md` —— Prompt 版本历史快照（928 行 / 5 条核心功能迭代链，含逐字提问、AI 修改建议与引导修复 Bug 的过程），与代码常量 `PROMPT_VERSION = v1.3` 对齐（该快照为当时工作区的历史记录；当前代码常量为 `v1.4`）；采用 L1 逐字 Prompt / L2 逐字用户指令 / L3 事后总结三级证据分级，明确不伪造逐轮对话。
 - [x] `docs/借鉴与完善报告.docx` —— 面向老师/评委的正式说明报告，逐项写清借鉴来源、借鉴内容与未照搬范围。
 
 ### 9.1 赛事要求 2.1 / 2.2 / 2.3 交付物对照
@@ -941,7 +945,7 @@ index_config   version_mismatch    # 快照版本升级，需人工核对
 | 生成后忠实度自检 | 生成后 | `faithfulness` 字段 + stage `faithfulness_check` | stub/异常/解析失败 → unknown |
 | 答案层反思 | 生成后 | `reflexion` 字段 + stage `reflexion` | stub/异常 → 沿用首轮答案 |
 
-四道护栏都遵循同一原则：**增强信号绝不打断主链路**。四项各有独立 Prompt 版本（`hyde-v1` / `context-lex-v1` 规则版 / `faithfulness-v1` / `reflexion-v1`），答案生成 Prompt 仍为 v1.3。非流式 `/chat` 在反思判不充分时会带缺失要点二次检索并重生成一次（严格限 1 轮）；流式 SSE 只做判定并在 `done` 帧报告，不重生成，避免用户看到两段答案。
+四道护栏都遵循同一原则：**增强信号绝不打断主链路**。四项各有独立 Prompt 版本（`hyde-v1` / `context-lex-v1` 规则版 / `faithfulness-v1` / `reflexion-v1`），答案生成 Prompt 仍为 v1.4。非流式 `/chat` 在反思判不充分时会带缺失要点二次检索并重生成一次（严格限 1 轮）；流式 SSE 只做判定并在 `done` 帧报告，不重生成，避免用户看到两段答案。
 
 ### 9.7 免检索、分级检索与数据新鲜度（借鉴 OpenViking）
 

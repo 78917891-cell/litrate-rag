@@ -37,7 +37,7 @@ CHANGELOG: list[PromptVersionOut] = [
     ),
     PromptVersionOut(
         version="v1.2",
-        status="current",
+        status="archived",
         summary="结构化证据头 + 固定输出骨架 + 区分“原文/推断”，让引用可被程序校验。",
         problem="v1.1 下来源仍是自由文本，无法自动校验；且模型会把推断混进正文陈述，"
                 "读者无法分辨事实与推测。",
@@ -52,7 +52,7 @@ CHANGELOG: list[PromptVersionOut] = [
     ),
     PromptVersionOut(
         version="v1.3",
-        status="current",
+        status="archived",
         summary="公式强制 $$…$$ 定界符，让 LaTeX 真正渲染出来。",
         problem="v1.2 只要求“给出 LaTeX 原文”，没规定定界符。模型输出的裸 LaTeX "
                 "（如 L = Σ_i λ_i …）前端 KaTeX 识别不了，原样吐成字符串——"
@@ -62,6 +62,26 @@ CHANGELOG: list[PromptVersionOut] = [
             "降级答案组装给公式证据自动补 $$…$$（优先 latex 字段，无则回退 text）",
         ],
         snippet="涉及公式时，必须给出 LaTeX 原文…必须**用 $$…$$ 包裹（独立成段）或 $…$ 包裹（行内）",
+    ),
+    PromptVersionOut(
+        version="v1.4",
+        status="current",
+        summary="答案按 Nature 论文写法校准：主张强度对齐证据、证据链五环、数值与术语一致。",
+        problem="v1.3 解决了公式渲染，但答案文字仍像“摘要拼盘”：证据只说 may/suggest，结论却写成 "
+                "does/proves；总结里出现“首次/革命性/必然”等无依据强断言；论文的缺口、适用边界"
+                "与意义经常缺失；同一指标在不同小节写成不同小数位（0.775 与 0.7750），术语也有多种写法。"
+                "评审核对时这类问题最容易被当成过度宣称或数据不自洽。",
+        changes=[
+            "第 7 条 主张校准：证据 may/suggest 不得升级为 does/proves；无依据禁用“首次/首创/"
+            "unprecedented/革命性/完全解决/所有场景”等强断言",
+            "第 8 条 证据链五环：按 缺口→做法→发现→边界→意义 组织贡献叙述，缺哪环明说，不编造",
+            "第 9 条 数值一致：同一指标保持相同小数位，同一物理量不混用两种单位",
+            "第 10 条 术语一致：同一概念全文同一种写法，首次出现给英文原文",
+            "第 11 条 边界声明：写清适用数据/设置/条件，不确定处用校准表述",
+            "新增第 6 个研读预设 nature_reading（Nature 式论证研读），配套 writing-review 离线检查命令",
+        ],
+        snippet="主张强度不得超过证据：证据 say may，结论不写 does；无依据不写“首次/革命性”；"
+                "同一数值保持同一小数位。",
     ),
 ]
 

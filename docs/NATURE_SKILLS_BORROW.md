@@ -60,3 +60,54 @@ python -m app.cli deep-read body.txt --component "cross-attention,backbone" --ou
 - **不做自由文本生成**：深读报告只给检查项与槽位名，不代写"论文实际主张"等段落——那会产生 AI 味。
 - **不做实时联网依赖**：Crossref 核验设为可选，竞赛现场演示不靠网络。
 - **不做评审打分**：来源明确说 acceptance / novelty 判断属于 `nature-reviewer`，本次未借鉴该技能。
+
+---
+
+# 第二批：Nature 论文写法（写作规范与一致性检查）
+
+> 追加日期：2026-12-20。同一来源仓库，聚焦 `nature-writing` 与 `nature-shared`。
+> 第一轮解决"文献怎么筛、怎么读、怎么核"；本轮解决"答案与文档怎么写才像 Nature 论文"。
+
+## 四项落地对照
+
+| 方向 | 来源 | Literag 落地 | 本地化改造要点 |
+| --- | --- | --- | --- |
+| 默认答案按 Nature 写法 | `nature-writing/static_core/stance.md`、`nature-abstract.md`、`output-format.md` | `backend/app/pipelines/prompts.py`（`PROMPT_VERSION = "v1.4"`） | 四段输出骨架不动，新增第 7–11 条：主张校准 / 证据链五环 / 数值一致 / 术语一致 / 边界声明；证据 `may/suggest` 不得写成 `does/shows`，无依据禁用 first ever、unprecedented、首次、必然、所有场景 |
+| Nature 风格研读预设 | 同上（摘要式论证顺序） | `prompts.py` 第 6 个预设 `nature_reading` | 固定五节：研究缺口 Gap → 做法 Design → 发现 Discovery → 证据边界 Boundary → 意义 Payoff；缺失环节写"证据中未提及" |
+| 写作规范检查器 | `nature-writing`、`nature-shared`、`check_consistency.py` | `backend/app/pipelines/nature_writing.py` + `cli writing-review` | 四查：overclaim 词表、hedge 对齐（复用 `evidence_boundary.check_modality`，不重复造词表）、证据链五环、同一数值不同小数位；只报 warning，不自动改写 |
+| 项目文档一致性扫描 | `nature-shared/core/consistency-sweep.md` + `scripts/check_consistency.py` | `backend/app/pipelines/doc_consistency.py` + `backend/scripts/check_doc_consistency.py` + `cli consistency-sweep` | 三类：术语变体（默认 self-reference 与 standard-deviation，支持 `--term-group NAME=写法1\|写法2`）、数值精度、等值长度单位；跳过 Markdown 围栏代码块与 LaTeX 注释；只报"待核对" |
+
+## CLI 用法（全部离线）
+
+```bash
+cd backend
+# 写作规范检查：主张校准 / hedge 对齐 / 证据链 / 数值精度
+python -m app.cli writing-review ../output/answer.md --evidence ../output/evidence.txt --out ../data/writing.json
+
+# 项目文档一致性扫描：默认扫 README.md 与 docs/*.md
+python scripts/check_doc_consistency.py --json
+python -m app.cli consistency-sweep ../README.md ../docs/NATURE_SKILLS_BORROW.md \
+  --term-group 'Qdrant=Qdrant|qdrant' --fail-on-findings
+```
+
+## 首次扫描结果（如实记录）
+
+首次在 12 个文档（README + `docs/*.md`）上跑出 **14 项待核对**：
+2 项术语变体是 README 自己介绍默认术语组时把英文写法逐一点名（典型的"文档描述规则本身触发规则"误报）；
+12 项数值精度抽看上下文主要是"同值不同口径"或跨文档格式化差异，不是需要统一改掉的数据错误：
+
+- `206`（计数）与 `206.0s`（视频时间戳）；
+- `0.80`（逐题数值保真率）与 `0.800`（分题型 Recall@6）；
+- `29` 与 `+29.0%`（同一提升幅度的不同写法）；
+- `0.5 / 0.50`、`0.85 / 0.850`、`6.1 / 6.10` 等在不同表格/日志里的格式化差异。
+
+按 nature-skills 的原意：扫描器只做机械计数并把上下文摆出来，是否统一由人判断，**不自动改写文档**。
+另外 `check_consistency.py` 的数值精度对整数同样敏感（`1` 与 `1.0` 会报），在项目文档里噪声较大，
+因此只在输出中标注"待核对"，并保留 `--fail-on-findings` 作为可选的本地质量门开关。
+
+## 测试与验证（第二批）
+
+- 新增 31 个单测：`test_nature_writing.py` 13 项、`test_doc_consistency.py` 16 项、
+  `test_prompt_versions.py` +1（v1.4 规则与档案）、`test_preset.py` +1（第 6 个预设五环）。
+- 全量 pytest：**744 passed / 2 skipped**（第一批 713 + 本轮 31），零回归。
+- `verify.py` 5/5；`check_numbers.py` PASS 6 / WARN 0 / BLOCKED 0。

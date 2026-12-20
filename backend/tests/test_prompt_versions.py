@@ -45,6 +45,19 @@ def test_capabilities_prompt_version_in_sync():
     assert caps["prompt_version"] == prompt_defs.PROMPT_VERSION
 
 
+def test_prompt_reaches_v14_with_nature_writing_rules():
+    assert prompt_defs.PROMPT_VERSION == "v1.4"
+    text = prompt_defs.SYSTEM_ANSWER
+    for phrase in ("主张校准", "证据链五环", "小数位", "术语一致", "边界声明"):
+        assert phrase in text, f"v1.4 系统提示缺少 {phrase}"
+    client = TestClient(create_app())
+    body = client.get("/api/v1/prompts/versions").json()
+    v14 = [i for i in body["items"] if i["version"] == "v1.4"]
+    assert len(v14) == 1
+    assert v14[0]["status"] == "current"
+    assert len(v14[0]["changes"]) >= 5
+
+
 def test_archived_versions_have_evolution_story():
     """每个归档版本都要能说清"上一版问题 → 本版改动"，否则演进日志没有价值。"""
     client = TestClient(create_app())
