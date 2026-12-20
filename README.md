@@ -106,6 +106,10 @@
 64. **异常路径降级**：向量库不可用时保留 BM25-only 检索；LLM 超时 / 429 / 401 时降级为证据摘录并如实标 `degraded`（不假装模型生成）；加密 PDF / 损坏文件给出可操作中文提示并落 `failed` 状态。所有降级都写观测事件，集成测试用 stub 注入覆盖，离线可跑
 65. **并发压测脚本**：`python backend/scripts/stress_test.py` 并发打 pipeline，测 p50/p95、吞吐、重试探针（429→成功）与 token 预算隔离；用 chaos 注入验证「只有被注入的请求 degraded」，事件桶与 token 累加器按请求隔离。报告明确标注**压测非验收指标**，并如实写明本项目**没有请求级限流**——上游 429 走重试 + 降级，不把「没崩」冒充「限流生效」
 66. **万级语料基准**：`fetch_large_corpus.py` 从 CC BY 4.0 公开数据集 `kishormorol/researchscope-papers`（约 34k 篇）抓真实语料并写来源/许可/sha256 清单；`corpus_benchmark.py` 在隔离临时目录测入库速度、BM25 重建、检索 p50/p95 与进程内存。已用**12000 篇真实论文 / 38689 块**实测：入库 43.23s（277.6 docs/s）、BM25 重建 1.51s、检索 p50 4023ms / p95 4284.6ms、内存 49.4 → 1727.3 MB（报告 `data/corpus_benchmark_real_12000.json`）。网络不可用时只提供合成语料压链路，**不把合成数据冒充真实大语料评测**
+67. **证据边界审查**（借鉴 nature-skills 的 `evidence-boundary`）：`evidence-boundary` 命令审「论文的证据到底支不支持结论」，六个维度——数字一致性、baseline 对齐、选择压力、泄漏、成本范围、语气保真（证据 `may` 不得在结论升级成 `does`），严重度四级。与 `claim_check`（哪句没出处）互补不重叠；只写报告不改答案，纯规则零联网（`evidence-boundary-lex-v1`）
+68. **文献六维评分**（借鉴 nature-skills 的 `scoring-system`）：`score-papers` 命令做 30→5 粗筛，权重 35/20/15/10/10/10，主题分 <10 一票否决（顶刊但不相关照样淘汰），总分一律本地重算不信外部传入。信号由可核验的文本特征驱动，不靠模型自由发挥（`paper-scoring-lex-v1`）
+69. **参考文献元数据核验**（借鉴 nature-skills 的 `nature-ref-verifier`）：`verify-refs` 命令查 DOI 格式/卷年冲突/页码漂移/作者异常/文章号形近数字，置信度四级；默认纯离线，Crossref 降为可选 `--online`，断网自动回退离线结论，现场演示不靠网络（`ref-verifier-lex-v1`）
+70. **深读协议检查**（借鉴 nature-skills 的 `deep-reading-protocol`）：`deep-read` 命令输出重建清单、承重判断（load-bearing/contributing/decoration/not-established）、公式微例检查三项结构化结果；承重只看提到该组件的句子，一处消融不会误判所有组件；只给检查项与槽位名、不代写报告正文，避免 AI 味（`deep-reading-lex-v1`）。四项来源与不做范围见 `docs/NATURE_SKILLS_BORROW.md`
 
 ---
 
@@ -743,10 +747,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，674 个用例）
+### 8.1 单元测试（pytest，713 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 674 passed, 2 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 713 passed, 2 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -847,7 +851,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 674 个（pytest；另有 2 项环境相关 skip）
+- [x] 单元测试 713 个（pytest；另有 2 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。

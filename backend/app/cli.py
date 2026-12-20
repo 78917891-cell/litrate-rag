@@ -480,6 +480,31 @@ def cmd_export_log(args) -> int:
     return 0
 
 
+# ---- 四项研究辅助命令（借鉴 nature-skills，离线纯计算，不建 container）----
+def cmd_evidence_boundary(args) -> int:
+    from app.cli_research import cmd_evidence_boundary as impl
+
+    return impl(args)
+
+
+def cmd_score_papers(args) -> int:
+    from app.cli_research import cmd_score_papers as impl
+
+    return impl(args)
+
+
+def cmd_verify_refs(args) -> int:
+    from app.cli_research import cmd_verify_refs as impl
+
+    return impl(args)
+
+
+def cmd_deep_read(args) -> int:
+    from app.cli_research import cmd_deep_read as impl
+
+    return impl(args)
+
+
 def main() -> int:
     load_env_file()
     from app.core.profiles import PROFILE_NAMES
@@ -545,6 +570,31 @@ def main() -> int:
     p_log.add_argument("output")
     p_log.add_argument("--limit", type=int, default=200)
     p_log.set_defaults(func=cmd_export_log)
+
+    # ---- 研究辅助：借鉴 nature-skills 的四项机制 ----
+    p_eb = sub.add_parser("evidence-boundary", help="证据边界审查：结论是否被证据支撑、有无过度宣称")
+    p_eb.add_argument("--claims", help="结论文本（直接传）")
+    p_eb.add_argument("--claims-file", help="结论文本文件（与 --claims 二选一）")
+    p_eb.add_argument("--evidence", required=True, help="证据原文文件")
+    p_eb.add_argument("--out", default="", help="报告 JSON 路径")
+    p_eb.set_defaults(func=cmd_evidence_boundary)
+
+    p_sp = sub.add_parser("score-papers", help="文献六维评分（30→5 粗筛，主题分<10 一票否决）")
+    p_sp.add_argument("input", help="论文信号 JSON（数组或 {papers:[...]}）")
+    p_sp.add_argument("--out", default="", help="评分报告 JSON 路径")
+    p_sp.set_defaults(func=cmd_score_papers)
+
+    p_vr = sub.add_parser("verify-refs", help="参考文献元数据核验（默认离线，--online 查 Crossref）")
+    p_vr.add_argument("input", help="参考文献 JSON（数组或 {references:[...]}）")
+    p_vr.add_argument("--online", action="store_true", help="联网查 Crossref（断网自动降级离线结论）")
+    p_vr.add_argument("--out", default="", help="核验报告 JSON 路径")
+    p_vr.set_defaults(func=cmd_verify_refs)
+
+    p_dr = sub.add_parser("deep-read", help="深读协议结构化检查（重建清单/承重判断/公式检查）")
+    p_dr.add_argument("body", help="论文正文文件")
+    p_dr.add_argument("--component", default="", help="要判承重的组件名，逗号分隔")
+    p_dr.add_argument("--out", default="", help="检查报告 JSON 路径")
+    p_dr.set_defaults(func=cmd_deep_read)
 
     args = parser.parse_args()
     return args.func(args)
