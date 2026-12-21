@@ -27,6 +27,43 @@
 
 ---
 
+## 0.5 设计定位与生态对比
+
+**一句话定位**：Literag 是**单机优先、可离线降级**的学术论文研读应用——把本机 PDF 变成「原文 → 结构化证据 → 带引用的回答」。它是**应用**，不是通用 RAG 框架，不是 Agent 平台，也不是论文写作工具。
+
+| 维度 | Literag 是什么 | Literag 不是什么 |
+| --- | --- | --- |
+| 用户与场景 | 研究生 / 小团队**精读外文顶会论文 + 多篇横向对比**的个人工具 | 不是多租户企业知识库：无 RBAC / 文档 ACL / 租户隔离，数据默认只在本机 `data/` |
+| 系统形态 | 一条写死的学术论文流水线：版面解析 → 图表/公式结构化 → VLM 读图 → 混合检索 → 引用溯源 | 不是 LangChain / LlamaIndex 式通用编排框架：不提供任意链式拼装，也不引入其运行时抽象 |
+| 输出边界 | **原文优先**：回答强制带 `[E*]`，引用 snippet 逐字命中证据原文；证据不足明说拒答 | 不是写作 / 投稿 / 评审工具：不生产论文正文，不做录用打分，只给 Nature 式**检查项与提示** |
+| 运行假设 | **降级优先**：无 GPU、无 API Key 时哈希向量 + stub LLM 仍能跑完整链路，并如实标 `degraded` | 不是自治 Agent 平台：增强信号（HyDE / 反思 / 充分性门禁等）只进 trace 或报告，最多一轮重试，不打断主链路 |
+
+### 0.5.1 与生态中相邻项目的对比
+
+| 类别 | 代表项目 | 它擅长什么 | Literag 的取舍（借鉴了什么 / 不搬什么） |
+| --- | --- | --- | --- |
+| 通用 RAG / LLM 应用框架 | LangChain、LlamaIndex | 生态大而全，组件可自由组合，适合快速搭任意 RAG 原型 | 不做通用框架；`requirements.txt` 只保留 FastAPI / Pydantic / PyMuPDF / qdrant-client 等核心依赖，用一条固定流水线换「可评测、可降级、每一步可解释」 |
+| RAG 技术合集 | `NirDiamant/RAG_Techniques`、`athina-ai/rag-cookbooks` | 用 notebook 集中演示 Advanced RAG 技巧，适合对照选型 | 只挑**低成本、纯规则、降级可跑**的机制形状（章节上下文、Dartboard MMR、低置信补召回、反馈闭环、HyDE、忠实度自检、句子压缩、答案层反思），重写成带版本号的 pipeline；不照搬 LLM Adaptive Retrieval / GraphRAG 等重方案 |
+| 科研论文问答 | `Future-House/paper-qa`（PaperQA2）、`LitQA2` | 科学文献的证据聚合与问答；RCS、来源标记、命名预设、严谨的评测划分 | 借 RCS 的**抽取式**实现（只筛不改写，否则逐字引用校验会失效）、`source_kind / used_images`、三档命名预设、按类别分层的 dev / held_out 划分（12 / 8）；不搬 LLM 改写式摘要、LiteLLM、agentic ToolSelector、NumpyVectorStore、pickle Docs、Docling reader |
+| 科研 Agent / 学习平台 | DeepTutor | 索引身份、评测口径（Precision@k / MRR@k / Hit@k）与报告对比做得细，Agent 化学习链路完整 | 只借 embedding 身份绑定、三项检索指标与 `eval-diff`；GraphRAG / Agent Loop / Skills-MCP 对单机研读过重，明确不照搬 |
+| 重型视觉文档检索 | ColPali / ColQwen 一类（页面截图向量 + late interaction） | 端到端读版面，省掉解析链路，图表与排版理解上限高 | 不做重型视觉索引，改用「**文本代理 + VLM 读图**」：插图先转结构化图注进文本索引，问答时再把原图送 VLM 校验；轻量 MaxSim 只借 late interaction 的机制形状做纯词面近似重排，**不是 ColBERT**，不加模型依赖 |
+| Agent 上下文平台 | `volcengine/OpenViking` | 面向 Agent 的上下文数据库、会话记忆与分层读取 | 只借 4 个分支形状：免检索意图、QUICK / THINKING 分级检索、L0 摘要路由、数据新鲜度；其主体（虚拟文件系统 / 会话记忆 / 机器人形态）与本场景不匹配，且 AGPLv3 与主项目 MIT 许可冲突，不搬代码、不引依赖 |
+| 企业级 RAG 知识库平台 | `skygazer42/ragvia` | 多租户、RBAC、文档级 ACL、多解析后端与切块策略，强在接入治理 | 只借 4 个工程机制：检索配置指纹、证据胶囊与离线校验、切块预览与 A/B、检索质量门禁；不借多租户 / RBAC / SCIM / SAML、Milvus 原生 BM25、SPLADE / ColBERT / LTR、Dify 兼容层、Helm / K8s |
+| 学术写作 / 科研绘图 Skill 包 | `Yuan1z0825/nature-skills` | 给 Agent 用的 Nature 写作与绘图技能包，重表达规范与审稿视角 | 借 8 项质量判断机制并全部重写为纯规则 pipeline + CLI：证据边界、六维评分、参考文献核验、深读协议、写作规范检查、答案 Prompt v1.4、Nature 式研读预设、文档一致性扫描；不照搬 SKILL.md / manifest 形态，不代写自由文本，不做实时联网依赖，不做录用打分（详见 [`docs/NATURE_SKILLS_BORROW.md`](docs/NATURE_SKILLS_BORROW.md)） |
+| AI 应用样板集合 | `Arindam200/awesome-ai-apps` | 大量可运行的 RAG / Agent 样板，覆盖事实核验、结构化输出、失败归因等模式 | 只取机制形状并用纯规则重写：逐句证据核查、结构化答案与确定性拒答、P01–P16 故障归因、护栏离线评分集；不复制样板代码 |
+
+> 表中的「借鉴」指**机制形状的参考与重写**，不是代码依赖：上述项目均不在 `backend/requirements.txt` 里，版本号与实现均为 Literag 自持（`*-lex-v1` / `literag.*.v1`）；逐轮对照与「刻意不搬」理由见 [`docs/PROMPT_LOG.md`](docs/PROMPT_LOG.md)。
+
+### 0.5.2 取舍原则：借机制，不搬形态
+
+1. **先能降级，再谈效果**：任何新机制必须在无 GPU、无 API Key（哈希向量 + stub LLM）时跑通完整链路，否则不引入。
+2. **增强信号不打断主链路**：附加判断（忠实度、逐句核查、反思、写作检查……）默认只写 trace / 报告；失败、stub、超时一律回退原行为，不改答案。
+3. **绝不改写证据原文**：引用逐字校验要求 snippet 命中证据原文，所以 RCS 之类的「摘要」只能是原文句子的抽取子集，只用于筛选与审计。
+4. **不引重依赖、不搬代码**：不搬多租户、GraphRAG、Agent Loop、ColBERT 索引等重方案，不为借鉴引入新服务或与 MIT 不兼容的 AGPL 代码；机制用现有纯函数风格重写，零新依赖。
+5. **只提示、不代写**：写作规范、证据边界、深读协议只输出检查项与报告，不自动改写答案或文档——是否修改由人判断。
+
+---
+
 ## 1. 解决什么痛点
 
 | 痛点 | 现在的做法 | Literag 的做法 |
