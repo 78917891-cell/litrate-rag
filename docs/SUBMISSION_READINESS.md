@@ -1,6 +1,6 @@
 # 竞赛提交就绪检查
 
-> 生成时间：2026-12-21T16:33:36+08:00
+> 生成时间：2026-12-21T18:54:43+08:00
 > 结论：**不可提交**；PASS 15 / WARN 0 / BLOCKED 2
 
 | 状态 | 检查项 | 说明 | 处理建议 |
@@ -8,7 +8,7 @@
 | BLOCKED | 工作区干净 | 有 2 个未提交改动 | 先按语义提交或撤销，确保评审看到的是一致版本 |
 | PASS | 公开仓库 / 评审权限 | origin	https://github.com/78917891-cell/litrate-rag.git (fetch) | — |
 | PASS | 版本 tag | 已有 v1.0.0 / v1.1.0 / v1.2.0；最近 tag=v1.2.0 | — |
-| PASS | 交付文件 README.md | 88,594 bytes，已入库 | — |
+| PASS | 交付文件 README.md | 85,067 bytes，已入库 | — |
 | PASS | 交付文件 docs/技术文档.pdf | 2,151,001 bytes，已入库 | — |
 | PASS | 交付文件 docs/作品介绍文档.pdf | 4,514,775 bytes，已入库 | — |
 | PASS | 交付文件 docs/PROMPT_HISTORY_SNAPSHOT.md | 75,228 bytes，已入库 | — |
