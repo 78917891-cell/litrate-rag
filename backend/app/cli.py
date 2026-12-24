@@ -517,6 +517,24 @@ def cmd_consistency_sweep(args) -> int:
     return impl(args)
 
 
+def cmd_support_bank(args) -> int:
+    from app.cli_research import cmd_support_bank as impl
+
+    return impl(args)
+
+
+def cmd_manuscript_guard(args) -> int:
+    from app.cli_research import cmd_manuscript_guard as impl
+
+    return impl(args)
+
+
+def cmd_reference_inventory(args) -> int:
+    from app.cli_research import cmd_reference_inventory as impl
+
+    return impl(args)
+
+
 def main() -> int:
     load_env_file()
     from app.core.profiles import PROFILE_NAMES
@@ -625,6 +643,34 @@ def main() -> int:
     p_cs.add_argument("--fail-on-findings", action="store_true", help="有待核对项时返回退出码 1")
     p_cs.add_argument("--out", default="", help="把结果写成 JSON 文件")
     p_cs.set_defaults(func=cmd_consistency_sweep)
+
+    # ---- 科研证据基础设施：支持库 / 导出守卫 / 参考文献清单 ----
+    p_sb = sub.add_parser("support-bank", help="主张—证据支持库生成与校验（来源身份去重）")
+    p_sb.add_argument("--answer", help="答案 / 研读笔记文本文件")
+    p_sb.add_argument("--evidence", help="证据原文文件（每行一条 [E*] 证据块）")
+    p_sb.add_argument("--sources", default="", help="可选：E 编号到文献字符串的映射 JSON")
+    p_sb.add_argument("--citations", default="", help="可选：Citation 列表 JSON（含 ref / snippet）")
+    p_sb.add_argument("--verify", default="", help="校验已有支持库 JSON（错误返回退出码 1）")
+    p_sb.add_argument("--json", action="store_true", help="把完整结果打到 stdout")
+    p_sb.add_argument("--out", default="", help="写出支持库 JSON 路径")
+    p_sb.add_argument("--report-md", default="", help="写出 Markdown 报告路径")
+    p_sb.set_defaults(func=cmd_support_bank)
+
+    p_mg = sub.add_parser("manuscript-guard", help="导出稿件结构守卫（引用悬空 / 公式 / 环境 / 占位符）")
+    p_mg.add_argument("file", help="待检查稿件文件（Markdown / Word 导出文本 / LaTeX）")
+    p_mg.add_argument("--evidence", default="", help="可选：证据文件，用于检查 [E*] 引用悬空")
+    p_mg.add_argument("--bib", default="", help="可选：BibTeX 文件，用于检查 \\cite 键")
+    p_mg.add_argument("--json", action="store_true", help="把完整结果打到 stdout")
+    p_mg.add_argument("--out", default="", help="写出检查报告 JSON 路径")
+    p_mg.add_argument("--report-md", default="", help="写出 Markdown 报告路径")
+    p_mg.set_defaults(func=cmd_manuscript_guard)
+
+    p_ri = sub.add_parser("reference-inventory", help="参考文献清单索引（去重 + 离线字段核验）")
+    p_ri.add_argument("file", help="BibTeX (.bib) 或参考文献 JSON")
+    p_ri.add_argument("--json", action="store_true", help="把完整结果打到 stdout")
+    p_ri.add_argument("--out", default="", help="写出清单 JSON 路径")
+    p_ri.add_argument("--report-md", default="", help="写出 source_index.md 路径")
+    p_ri.set_defaults(func=cmd_reference_inventory)
 
     args = parser.parse_args()
     return args.func(args)

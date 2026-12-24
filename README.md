@@ -145,6 +145,9 @@
 72. **答案 Prompt v1.4（Nature 写法）**：默认系统提示新增 5 条——主张校准、证据链五环、数值一致、术语一致、边界声明；证据 `may` 不得升级为 `does`，无依据不写“首次/革命性/必然”，把 Prompt 从“防幻觉 + 公式渲染”推进到“表达强度与证据对齐”（`PROMPT_VERSION = "v1.4"`）
 73. **Nature 式论证研读预设**：第 6 个研读预设 `nature_reading`，按「缺口→做法→发现→证据边界→意义」五环组织答案，要求主张强度与证据一致、同一数值全文统一小数位
 74. **项目文档一致性扫描**（借鉴 nature-skills 的 `consistency-sweep`）：`python backend/scripts/check_doc_consistency.py`（或 `cli consistency-sweep`）对 README 与 `docs/*.md` 做三类机械扫描——术语变体（默认 `this study/this work/this paper/this article` 与 `standard deviation/SD/Std`，支持 `--term-group` 自定义）、同一数值不同小数位、等值长度混用单位；只报待核对不自动改写（`doc-consistency-lex-v1`）。首次扫描 12 个文档得到 14 项待核对：2 项术语变体来自 README 自身介绍默认术语组、12 项数值精度多为不同口径的同值（如视频时间戳 `206.0s` 与计数 `206`），按“警告需人工看上下文”处理，不强行统一
+75. **主张—证据支持库**（参照 PaperSpine 的 `citation_support_bank` / `citation_bank_check`）：`python -m app.cli support-bank` 把逐句主张对齐到证据与文献来源，生成 `C01…` 行表；来源身份按 DOI / arXiv / PMID / BibTeX / URL / 归一化标题稳定派生，同一论文换标签不会抬高唯一来源数；`--verify` 检查结构完整性与引用悬空，错误退出码 1、警告只提示（`support-bank-lex-v1`）
+76. **导出稿件守卫**（参照 PaperSpine 的 `latex_guard.py` / `word_guard.py`）：`python -m app.cli manuscript-guard` 对导出笔记做结构检查——`[E*]` 引用悬空、公式定界符未闭合、双反斜杠序列化命令、LaTeX 环境不匹配、冲突标记、占位符、BibTeX cite key，并复用 Nature 写作检查的过度宣称与数值精度；error 退出码 1、warning 只提示，不替代 LaTeX 编译（`manuscript-guard-lex-v1`）
+77. **参考文献清单索引**（参照 PaperSpine 的 `reference_inventory.py`）：`python -m app.cli reference-inventory` 解析 BibTeX / JSON，按稳定来源身份去重并分配 `REF001` 编号，复用 `verify-refs` 的离线规则核验 DOI、年份、页码与作者，输出字段完整度与去重记录（`reference-inventory-lex-v1`）
 
 ---
 
@@ -782,10 +785,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，744 个用例）
+### 8.1 单元测试（pytest，761 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 744 passed, 2 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 761 passed, 2 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -886,7 +889,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 744 个（pytest；另有 2 项环境相关 skip）
+- [x] 单元测试 761 个（pytest；另有 2 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
@@ -896,6 +899,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `docs/借鉴与完善报告.docx` —— 面向老师/评委的正式说明报告，逐项写清借鉴来源、借鉴内容与未照搬范围。
 - [x] `docs/教程_Nature论文写法.md` —— Nature 写法上手教程：Prompt v1.4、`nature_reading` 预设、`writing-review` 写作检查、`consistency-sweep` 文档一致性扫描的完整命令、实际输出、排障与扩展维护说明。
 - [x] `docs/项目技术报告.md` —— 九章结构技术报告（摘要 / 背景与需求 / 总体方案 / 关键技术与实现 / 功能演示 / 实验测试 / 创新点与应用价值 / 总结与展望 / 参考文献与附录），数字与交付物均可核对到仓库原文。
+- [x] `docs/PAPERSPINE_BORROW.md` —— 参照 PaperSpine 落地的三项科研证据能力（支持库生成与校验、导出稿件守卫、参考文献清单索引）的对照、命令、实测输出与范围说明。
 
 ### 9.1 赛事要求 2.1 / 2.2 / 2.3 交付物对照
 

@@ -1018,9 +1018,40 @@ PDF 回查 15 页，118/20459/48/674 与 held_out 分数均命中；
   `29` 与 `+29.0%` 等。这验证了 nature-skills 的定位——机械扫描只负责"计数并给出上下文"，
   改不改必须人工判断，切勿自动统一。
 
-**验证**：完整 pytest **744 passed / 2 skipped**（原 713 + 本轮 31）；
+**验证**：完整 pytest **744 passed / 2 skipped**（原 713 + 本轮 31，当时口径）；
 `verify.py` 5/5；`check_numbers.py` PASS 6 / WARN 0 / BLOCKED 0；
 `check_submission.py` PASS 15 / WARN 0 / BLOCKED 2（工作区 `output/` 未跟踪 + 公开视频链接待填）。
+
+---
+
+## 6.28 参照 PaperSpine 落地三项科研证据能力（第 44 轮 · 2026-12-24）
+
+**来源**：`https://github.com/WUBING2023/PaperSpine.git`（v6.0.0-beta.2 / V5 脚本，MIT）。
+PaperSpine 是面向科研 Agent 的 AI for Science Skill 包，五段流程 study → followwriting →
+figures → review → deliver；本轮只取与「证据可核查」直接相关的三项机制，改写成 Literag
+的离线纯函数管线与 CLI，不引入 Skill 包形态、不代写论文、不增依赖。
+
+**落地的三件事**：
+1. **主张—证据支持库**（`pipelines/support_bank.py` + `cli support-bank`，`support-bank-lex-v1`）：
+   由答案与证据自动生成 `C01…` 行表，复用 `claim_check` 的逐句判定与 `citation_check` 的逐字口径；
+   来源身份按 DOI / arXiv / PMID / BibTeX / URL / 归一化标题稳定派生，避免同一论文换标签抬高唯一来源数。
+   `--verify` 区分 error（结构 / 悬空引用）与 warning（未支撑 / 引用错配 / 来源复用），错误退出码 1。
+2. **导出稿件守卫**（`pipelines/manuscript_guard.py` + `cli manuscript-guard`，`manuscript-guard-lex-v1`）：
+   检查 `[E*]` 引用悬空、`$` / `$$` 定界符、序列化 LaTeX 命令、环境括号、冲突标记、占位符、
+   BibTeX cite key、未转义 `&`，并复用 `nature_writing` 的过度宣称与数值精度检查；不替代 LaTeX 编译。
+3. **参考文献清单索引**（`pipelines/reference_inventory.py` + `cli reference-inventory`，`reference-inventory-lex-v1`）：
+   解析 BibTeX / JSON，按稳定来源身份去重并分配 `REF001` 编号，复用 `ref_verifier.verify_offline`
+   做 DOI / 年份 / 页码 / 作者离线核验，输出字段完整度与去重记录。
+
+**两个实现细节**：
+- `manuscript_guard` 的「表格/数学环境外未转义 `&`」需要按行维护活跃环境栈；初版把整篇扫完后的栈用于所有行，
+  已改为逐行快照 `active_by_line`，再按行判定。
+- `support-bank --verify` 要同时接受裸支持库对象与 `--out` 写出的 `{"version":..., "bank":..., "findings":...}`
+  包装结构，否则生成后立刻自检会误报 `empty_rows`。
+
+**验证**：新增 17 项单测（`test_paperspine_features.py`）；完整 pytest **761 passed / 2 skipped**
+（原 744 + 本轮 17）；`verify.py` 5/5；`check_numbers.py` PASS 6 / WARN 0 / BLOCKED 0。
+三个命令均做了真实文件端到端跑通，输出见 `docs/PAPERSPINE_BORROW.md`。
 
 ---
 
