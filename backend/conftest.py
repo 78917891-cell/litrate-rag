@@ -24,4 +24,5 @@ def pytest_configure(config):
     if base is not None:
         base_path = Path(str(base))
         suffix = f"{os.getpid()}-{int(time.time() * 1000)}"
+        # 仍留在 --basetemp 的同级目录（短路径），且由 .gitignore 忽略
         config.option.basetemp = base_path.parent / f"{base_path.name}-{suffix}"
