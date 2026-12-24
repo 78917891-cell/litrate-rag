@@ -1055,6 +1055,34 @@ figures → review → deliver；本轮只取与「证据可核查」直接相�
 
 ---
 
+## 6.29 参照 PaperSpine 补齐审阅、分析、科学绘图与聊天交付（第 45 轮 · 2026-12-24）
+
+- 输入：用户要求学习并借鉴 `https://github.com/WUBING2023/PaperSpine.git` 的「审阅文献、进行分析、绘制科学数据、通过聊天提交可编辑的论文」等功能。
+- 调研：V6 五段 Skill（`study` / `followwriting` / `figures` / `review` / `deliver`）与 V5 脚本
+  `results_validation_check.py`、`scientific_evidence_check.py`、`figure_story_check.py`、
+  `material_inventory.py`、`execution_receipt.py`、`manuscript_export.py`；
+  参考 `research.md`、`results-validation.md`、`scientific-evidence-ledger.md`、
+  `evidence-grounded-review.md`、`figure-story.md`、`visual-readiness-gate.md`、`interactive-intake.md`。
+- 落地（全部离线纯规则，不增依赖、不引入 Skill 包形态）：
+  - `backend/app/pipelines/research_analysis.py`（`research-analysis-lex-v1`）：文献审阅矩阵、
+    CSV/TSV/JSON 描述统计与分组对比、Results-as-Validation 表校验、S/C/N/M/O/R 台账校验。
+  - `backend/app/pipelines/scientific_figures.py`（`figure-story-lex-v1`）：图表故事契约、
+    确定性独立可编辑 SVG（bar/line/scatter + 误差棒/单位/n/数据指纹）、图注生成与正文引用校验。
+  - `backend/app/pipelines/manuscript_delivery.py`（`manuscript-delivery-lex-v1`）：聊天 intake
+    增量解析与缺失项追问、Markdown + 零依赖 DOCX + SVG + 证据附件 + ZIP + 逐文件哈希收据；
+    交付前复用 `manuscript_guard.run_guards` 与 `support_bank.verify_support_bank`，error 阻断打包。
+  - CLI 新增 7 个子命令；API 新增 `/api/v1/workflow/{presets,intake,deliver,deliver/zip}`；
+    前端新增 `/workflow` 页面与顶栏入口。
+- 实现细节：分组对比的基线默认优先匹配 `baseline` / `base` / `control` / `naive` / `基线` / `对照`
+  关键词，避免按字母序把 `Ablation` 误当基线；`parse_tabular` 剥离 UTF-8 BOM；
+  `_normalize_blocks` 支持单个多行证据文件按 `[E*]` 行首拆块；`review_literature` 用
+  `app.schemas.chat.Evidence` 调用现有 `detect_conflicts`，不另起冲突口径。
+- 验证：新增 29 项单测（`test_paperspine_workflow.py`）；完整 pytest **790 passed / 2 skipped**
+  （原 761 + 本轮 29，零回归）；`verify.py` 5/5；前端 `tsc --noEmit` 零错误；
+  `check_numbers.py` PASS 6 / WARN 0 / BLOCKED 0。端到端实测输出见 `docs/PAPERSPINE_WORKFLOW.md`。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

@@ -37,7 +37,7 @@
 | --- | --- | --- |
 | 用户与场景 | 研究生 / 小团队**精读外文顶会论文 + 多篇横向对比**的个人工具 | 不是多租户企业知识库：无 RBAC / 文档 ACL / 租户隔离，数据默认只在本机 `data/` |
 | 系统形态 | 一条写死的学术论文流水线：版面解析 → 图表/公式结构化 → VLM 读图 → 混合检索 → 引用溯源 | 不是 LangChain / LlamaIndex 式通用编排框架：不提供任意链式拼装，也不引入其运行时抽象 |
-| 输出边界 | **原文优先**：回答强制带 `[E*]`，引用 snippet 逐字命中证据原文；证据不足明说拒答 | 不是写作 / 投稿 / 评审工具：不生产论文正文，不做录用打分，只给 Nature 式**检查项与提示** |
+| 输出边界 | **原文优先**：回答强制带 `[E*]`，引用 snippet 逐字命中证据原文；证据不足明说拒答；并可离线组装带证据锚点的**可编辑研读稿件包**（Markdown / DOCX / SVG / 哈希收据） | 不是投稿 / 评审工具：不替作者做录用打分，不联网投稿，不把描述性统计或打包成功当成科学结论与视觉排版的最终通过 |
 | 运行假设 | **降级优先**：无 GPU、无 API Key 时哈希向量 + stub LLM 仍能跑完整链路，并如实标 `degraded` | 不是自治 Agent 平台：增强信号（HyDE / 反思 / 充分性门禁等）只进 trace 或报告，最多一轮重试，不打断主链路 |
 
 ### 0.5.1 生态中相邻项目的分类
@@ -148,6 +148,13 @@
 75. **主张—证据支持库**（参照 PaperSpine 的 `citation_support_bank` / `citation_bank_check`）：`python -m app.cli support-bank` 把逐句主张对齐到证据与文献来源，生成 `C01…` 行表；来源身份按 DOI / arXiv / PMID / BibTeX / URL / 归一化标题稳定派生，同一论文换标签不会抬高唯一来源数；`--verify` 检查结构完整性与引用悬空，错误退出码 1、警告只提示（`support-bank-lex-v1`）
 76. **导出稿件守卫**（参照 PaperSpine 的 `latex_guard.py` / `word_guard.py`）：`python -m app.cli manuscript-guard` 对导出笔记做结构检查——`[E*]` 引用悬空、公式定界符未闭合、双反斜杠序列化命令、LaTeX 环境不匹配、冲突标记、占位符、BibTeX cite key，并复用 Nature 写作检查的过度宣称与数值精度；error 退出码 1、warning 只提示，不替代 LaTeX 编译（`manuscript-guard-lex-v1`）
 77. **参考文献清单索引**（参照 PaperSpine 的 `reference_inventory.py`）：`python -m app.cli reference-inventory` 解析 BibTeX / JSON，按稳定来源身份去重并分配 `REF001` 编号，复用 `verify-refs` 的离线规则核验 DOI、年份、页码与作者，输出字段完整度与去重记录（`reference-inventory-lex-v1`）
+78. **文献审阅矩阵**（参照 PaperSpine 的 `$paper-spine-study` / 证据支撑审阅协议）：`python -m app.cli literature-review` 从证据块建立「发现 → `[E*]` 锚点 → 原文 snippet → 来源身份 → 主张边界」行表，同一文献换标签不抬高唯一来源数，跨来源指标/立场分歧显式列出而不融合（`research-analysis-lex-v1`）
+79. **真实数据分析**（参照 PaperSpine 的材料忠实与结果验证规范）：`python -m app.cli data-analysis` 解析 CSV / TSV / JSON，输出样本量、缺失数、均值、中位数、样本标准差、极值与分组均值对比，自动识别 Baseline 组；不做推断检验、不补造缺测值，附条件与不确定性声明
+80. **Results-as-Validation 校验**：`python -m app.cli results-validation` 校验「结果单元 → 主张 → 证据 → 确认条件 → 允许解释 → 禁止解释」映射；只有指标没有主张或主张没有证据为硬错误，解释列为空为警告
+81. **科学证据台账校验**：`python -m app.cli evidence-ledger` 校验 S/C/N/M/O/R 六类记录、ID 规范、跨类引用前缀、核验状态与 `boundary` / `conditions` / `uncertainty` 字段，`planning` 与 `final` 两档口径（`research-analysis-lex-v1`）
+82. **科学数据绘图与图表故事**（参照 PaperSpine 的 `$paper-spine-figures` / `figure_story_check.py`）：`python -m app.cli plot-data` 从真实数值确定性绘制独立可编辑 SVG（bar / line / scatter，含误差棒、单位、n 与数据指纹），并生成图表故事契约与图注，校验主面板、证据锚点、主张边界与正文交叉引用（`figure-story-lex-v1`）
+83. **聊天提交决策解析**（参照 PaperSpine 的 `interactive-intake.md`）：`python -m app.cli chat-intake` 或前端 `/workflow` 页面，从聊天消息增量收集标题、场景、语言、格式等决策，只追问缺失的必要项，不强制问卷（`manuscript-delivery-lex-v1`）
+84. **可编辑论文包交付**（参照 PaperSpine 的 `$paper-spine-deliver` / `execution_receipt.py`）：`python -m app.cli deliver-manuscript` 或 `POST /api/v1/workflow/deliver/zip` 打包 Markdown 主源、零依赖 DOCX、SVG 矢量图、图注、证据附件与逐文件 SHA-256 收据；交付前运行稿件守卫与故事/正文引用校验，存在 error 即阻断
 
 ---
 
@@ -770,6 +777,10 @@ python -m app.cli ask "Figure 3 说明了什么结论？"
 | GET | `/api/v1/prompts/current` | 当前生效 Prompt 版本号 |
 | GET | `/api/v1/devlogs` | 开发日志（可按 kind / paper 过滤） |
 | GET | `/api/v1/devlogs/export` | 导出 Markdown 版 Prompt 日志 |
+| GET | `/api/v1/workflow/presets` | 四阶段科研工作流提示词（审阅文献 / 进行分析 / 绘制科学数据 / 提交可编辑论文） |
+| POST | `/api/v1/workflow/intake` | 聊天提交决策解析与缺失项追问 |
+| POST | `/api/v1/workflow/deliver` | 生成可编辑稿件包并返回逐文件哈希与 ZIP 路径 |
+| POST | `/api/v1/workflow/deliver/zip` | 直接下载可编辑稿件包 ZIP（含 `X-Literag-Zip-Sha256`） |
 
 ---
 
@@ -785,10 +796,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，761 个用例）
+### 8.1 单元测试（pytest，790 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 761 passed, 2 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 790 passed, 2 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -889,7 +900,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 761 个（pytest；另有 2 项环境相关 skip）
+- [x] 单元测试 790 个（pytest；另有 2 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
@@ -900,6 +911,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `docs/教程_Nature论文写法.md` —— Nature 写法上手教程：Prompt v1.4、`nature_reading` 预设、`writing-review` 写作检查、`consistency-sweep` 文档一致性扫描的完整命令、实际输出、排障与扩展维护说明。
 - [x] `docs/项目技术报告.md` —— 九章结构技术报告（摘要 / 背景与需求 / 总体方案 / 关键技术与实现 / 功能演示 / 实验测试 / 创新点与应用价值 / 总结与展望 / 参考文献与附录），数字与交付物均可核对到仓库原文。
 - [x] `docs/PAPERSPINE_BORROW.md` —— 参照 PaperSpine 落地的三项科研证据能力（支持库生成与校验、导出稿件守卫、参考文献清单索引）的对照、命令、实测输出与范围说明。
+- [x] `docs/PAPERSPINE_WORKFLOW.md` —— 参照 PaperSpine 落地的四项科研流程能力与聊天交付（审阅文献、数据分析、科学绘图、可编辑论文包）的对照、命令、实测输出与边界声明。
 
 ### 9.1 赛事要求 2.1 / 2.2 / 2.3 交付物对照
 

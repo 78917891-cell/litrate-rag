@@ -9,6 +9,7 @@ import type { Capabilities } from "@/lib/types";
 const LINKS = [
   { href: "/", label: "论文库" },
   { href: "/chat", label: "精读对话" },
+  { href: "/workflow", label: "科研工作流" },
   { href: "/compare", label: "横向对比" },
   { href: "/projects", label: "研读项目" },
   { href: "/feedback", label: "Bad Case" },

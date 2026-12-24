@@ -270,7 +270,52 @@ export const api = {
   // 重跑评测后报告文件变了，页面自动跟着变，不会出现「页面写 1.000、报告写 0.875」的分裂。
   listDocs: () => request<DocMeta[]>("/docs"),
   getDoc: (docId: string) => request<DocContent>(`/docs/${docId}`),
+
+  // ---- 科研工作流（审阅文献 / 进行分析 / 绘制科学数据 / 提交可编辑论文）----
+  workflowPresets: () => request<WorkflowPreset[]>("/workflow/presets"),
+  workflowIntake: (message: string, current?: Record<string, unknown>) =>
+    request<WorkflowIntakeState>("/workflow/intake", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, current: current ?? {} }),
+    }),
+  workflowDeliverZip: (payload: WorkflowDeliverPayload) =>
+    requestBlob("/workflow/deliver/zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
 };
+
+export interface WorkflowPreset {
+  id: string;
+  title: string;
+  prompt: string;
+  stage: string;
+}
+
+export interface WorkflowIntakeState {
+  version: string;
+  contract: string;
+  intake: Record<string, unknown>;
+  complete: boolean;
+  missing_fields: string[];
+  questions: string[];
+}
+
+export interface WorkflowDeliverPayload {
+  intake: Record<string, unknown> | string;
+  sections: Array<{ heading: string; body: string }> | Record<string, string>;
+  evidence_blocks?: unknown[];
+  support_bank?: Record<string, unknown>;
+  results_validation?: Record<string, unknown>;
+  evidence_ledger?: Record<string, unknown>;
+  literature_review?: Record<string, unknown>;
+  figure_story?: Record<string, unknown>;
+  figure_svg?: string;
+  figure_caption?: string;
+  references?: string[];
+}
 
 export function pdfFileUrl(paperId: string, page?: number): string {
   const base = `${API_BASE}/papers/${paperId}/file`;

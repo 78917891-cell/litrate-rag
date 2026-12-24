@@ -535,6 +535,48 @@ def cmd_reference_inventory(args) -> int:
     return impl(args)
 
 
+def cmd_literature_review(args) -> int:
+    from app.cli_research import cmd_literature_review as impl
+
+    return impl(args)
+
+
+def cmd_data_analysis(args) -> int:
+    from app.cli_research import cmd_data_analysis as impl
+
+    return impl(args)
+
+
+def cmd_results_validation(args) -> int:
+    from app.cli_research import cmd_results_validation as impl
+
+    return impl(args)
+
+
+def cmd_evidence_ledger(args) -> int:
+    from app.cli_research import cmd_evidence_ledger as impl
+
+    return impl(args)
+
+
+def cmd_plot_data(args) -> int:
+    from app.cli_research import cmd_plot_data as impl
+
+    return impl(args)
+
+
+def cmd_chat_intake(args) -> int:
+    from app.cli_research import cmd_chat_intake as impl
+
+    return impl(args)
+
+
+def cmd_deliver_manuscript(args) -> int:
+    from app.cli_research import cmd_deliver_manuscript as impl
+
+    return impl(args)
+
+
 def main() -> int:
     load_env_file()
     from app.core.profiles import PROFILE_NAMES
@@ -671,6 +713,88 @@ def main() -> int:
     p_ri.add_argument("--out", default="", help="写出清单 JSON 路径")
     p_ri.add_argument("--report-md", default="", help="写出 source_index.md 路径")
     p_ri.set_defaults(func=cmd_reference_inventory)
+
+    p_lr = sub.add_parser("literature-review", help="审阅文献：证据锚点 + 来源去重 + 分歧提示")
+    p_lr.add_argument("--question", required=True, help="研究问题")
+    p_lr.add_argument("--evidence", action="append", required=True, help="证据文件（可重复）")
+    p_lr.add_argument("--sources", default="", help="可选：E 编号到文献字符串的映射 JSON")
+    p_lr.add_argument("--json", action="store_true")
+    p_lr.add_argument("--out", default="")
+    p_lr.add_argument("--report-md", default="")
+    p_lr.set_defaults(func=cmd_literature_review)
+
+    p_da = sub.add_parser("data-analysis", help="数据分析：描述统计与分组对比（不做推断检验）")
+    p_da.add_argument("file", help="CSV / TSV / JSON 表格文件")
+    p_da.add_argument("--group-by", default="")
+    p_da.add_argument("--value-column", default="")
+    p_da.add_argument("--unit", default="")
+    p_da.add_argument("--baseline", default="")
+    p_da.add_argument("--json", action="store_true")
+    p_da.add_argument("--out", default="")
+    p_da.add_argument("--report-md", default="")
+    p_da.set_defaults(func=cmd_data_analysis)
+
+    p_rv = sub.add_parser("results-validation", help="Results-as-Validation 表校验")
+    p_rv.add_argument("file", help="含结果映射表的 Markdown 文件")
+    p_rv.add_argument("--json", action="store_true")
+    p_rv.add_argument("--out", default="")
+    p_rv.set_defaults(func=cmd_results_validation)
+
+    p_el = sub.add_parser("evidence-ledger", help="科学证据台账校验（S/C/N/M/O/R）")
+    p_el.add_argument("file", help="台账 JSON 文件")
+    p_el.add_argument("--phase", choices=("planning", "final"), default="planning")
+    p_el.add_argument("--json", action="store_true")
+    p_el.add_argument("--out", default="")
+    p_el.add_argument("--report-md", default="")
+    p_el.set_defaults(func=cmd_evidence_ledger)
+
+    p_pd = sub.add_parser("plot-data", help="绘制可编辑 SVG 科学图并生成图表故事与图注")
+    p_pd.add_argument("--analysis", default="", help="data-analysis 生成的 JSON")
+    p_pd.add_argument("--data", default="", help="原始 CSV / TSV / JSON 表格")
+    p_pd.add_argument("--group-by", default="")
+    p_pd.add_argument("--value-column", default="")
+    p_pd.add_argument("--x", required=True, help="横轴字段")
+    p_pd.add_argument("--y", required=True, help="纵轴数值字段")
+    p_pd.add_argument("--err", default="", help="误差半宽字段（样本标准差）")
+    p_pd.add_argument("--kind", choices=("bar", "line", "scatter"), default="bar")
+    p_pd.add_argument("--panel", default="A")
+    p_pd.add_argument("--title", default="")
+    p_pd.add_argument("--figure-id", default="figure1")
+    p_pd.add_argument("--label", default="fig:1")
+    p_pd.add_argument("--question", required=True, help="科学问题")
+    p_pd.add_argument("--claim", required=True, help="主主张")
+    p_pd.add_argument("--conclusion", required=True, help="预期结论")
+    p_pd.add_argument("--boundary", required=True, help="主张边界")
+    p_pd.add_argument("--results-unit", default="4.1", help="逗号分隔的 Results 单元名")
+    p_pd.add_argument("--out", default="", help="SVG 输出路径")
+    p_pd.add_argument("--story-out", default="")
+    p_pd.add_argument("--caption-out", default="")
+    p_pd.add_argument("--json", action="store_true")
+    p_pd.set_defaults(func=cmd_plot_data)
+
+    p_ci = sub.add_parser("chat-intake", help="聊天提交解析与缺失决策追问")
+    p_ci.add_argument("message", nargs="?", default="")
+    p_ci.add_argument("--current", default="", help="已有 intake JSON")
+    p_ci.add_argument("--json", action="store_true")
+    p_ci.add_argument("--out", default="")
+    p_ci.set_defaults(func=cmd_chat_intake)
+
+    p_dm = sub.add_parser("deliver-manuscript", help="组装可编辑稿件包（md/docx/svg/zip + 哈希收据）")
+    p_dm.add_argument("--intake", required=True, help="intake JSON 或聊天提交文本")
+    p_dm.add_argument("--sections", required=True, help="章节列表 JSON（含 heading / body）")
+    p_dm.add_argument("--evidence", default="")
+    p_dm.add_argument("--support-bank", default="")
+    p_dm.add_argument("--results-validation", default="")
+    p_dm.add_argument("--evidence-ledger", default="")
+    p_dm.add_argument("--literature-review", default="")
+    p_dm.add_argument("--figure-story", default="")
+    p_dm.add_argument("--figure-svg", default="")
+    p_dm.add_argument("--figure-caption", default="")
+    p_dm.add_argument("--references", default="")
+    p_dm.add_argument("--out-dir", default="delivery")
+    p_dm.add_argument("--package", default="literag_manuscript")
+    p_dm.add_argument("--json", action="store_true")
+    p_dm.set_defaults(func=cmd_deliver_manuscript)
 
     args = parser.parse_args()
     return args.func(args)

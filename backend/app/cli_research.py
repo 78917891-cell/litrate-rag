@@ -26,7 +26,7 @@ def _read_text(path: str) -> str:
     p = Path(path)
     if not p.exists():
         raise SystemExit(f"文件不存在：{p}")
-    return p.read_text(encoding="utf-8")
+    return p.read_text(encoding="utf-8-sig")
 
 
 def _emit(data: dict, out: str = "") -> None:
@@ -277,4 +277,220 @@ def cmd_reference_inventory(args) -> int:
     if getattr(args, "report_md", ""):
         Path(args.report_md).write_text(render_markdown(inventory), encoding="utf-8")
         print(f"已写出 {args.report_md}")
+    return 0
+
+
+def cmd_literature_review(args) -> int:
+    from app.pipelines.research_analysis import render_literature_review_md, review_literature
+
+    blocks = [_read_text(p) for p in args.evidence]
+    sources = json.loads(_read_text(args.sources)) if getattr(args, "sources", "") else None
+    review = review_literature(args.question, blocks, sources=sources)
+    s = review["stats"]
+    print(
+        f"文献审阅：{s['finding_count']} 条发现 / {review['sources']['unique_identities']} 个唯一来源；"
+        f"支撑 {s['supported']}、部分 {s['partial']}、未支撑 {s['unsupported']}；分歧 {s['conflict_count']} 项"
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(review, ensure_ascii=False, indent=2))
+    if getattr(args, "out", ""):
+        _emit(review, args.out)
+    if getattr(args, "report_md", ""):
+        p = Path(args.report_md)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(render_literature_review_md(review), encoding="utf-8")
+        print(f"已写出 {p}")
+    return 0
+
+
+def cmd_data_analysis(args) -> int:
+    from app.pipelines.research_analysis import analyze_table, render_analysis_md
+
+    analysis = analyze_table(
+        _read_text(args.file),
+        group_by=getattr(args, "group_by", None),
+        value_column=getattr(args, "value_column", None),
+        unit=getattr(args, "unit", ""),
+        baseline=getattr(args, "baseline", None),
+    )
+    print(
+        f"数据分析：{analysis['row_count']} 行 / {len(analysis['columns'])} 列；"
+        f"数值列 {len(analysis['numeric_columns'])} 个；分组对比 {len(analysis['comparison'])} 条"
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(analysis, ensure_ascii=False, indent=2))
+    if getattr(args, "out", ""):
+        _emit(analysis, args.out)
+    if getattr(args, "report_md", ""):
+        p = Path(args.report_md)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(render_analysis_md(analysis), encoding="utf-8")
+        print(f"已写出 {p}")
+    return 0
+
+
+def cmd_results_validation(args) -> int:
+    from app.pipelines.research_analysis import validate_results_table
+
+    result = validate_results_table(_read_text(args.file))
+    print(
+        f"结果映射校验：{'PASS' if result['ok'] else 'FAIL'}；"
+        f"{result['row_count']} 行 / 已映射 {result['mapped_rows']} 行；"
+        f"错误 {len(result['findings'])} / 警告 {len(result['warnings'])}"
+    )
+    for item in result["findings"]:
+        print(f"  [error] {item}")
+    for item in result["warnings"]:
+        print(f"  [warning] {item}")
+    if getattr(args, "json", False):
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    if getattr(args, "out", ""):
+        _emit(result, args.out)
+    return 0 if result["ok"] else 1
+
+
+def cmd_evidence_ledger(args) -> int:
+    from app.pipelines.research_analysis import render_ledger_check_md, validate_evidence_ledger
+
+    payload = json.loads(_read_text(args.file))
+    ledger = payload.get("ledger", payload) if isinstance(payload, dict) else payload
+    result = validate_evidence_ledger(ledger, phase=args.phase)
+    print(
+        f"科学证据台账：{'PASS' if result['ok'] else 'FAIL'}（{result['phase']}）；"
+        f"有效链接 {result['linked_records']} / 终态记录 {result['verified_records']}；"
+        f"问题 {len(result['findings'])} 项"
+    )
+    for item in result["findings"]:
+        print(f"  [error] {item}")
+    if getattr(args, "json", False):
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    if getattr(args, "out", ""):
+        _emit(result, args.out)
+    if getattr(args, "report_md", ""):
+        p = Path(args.report_md)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(render_ledger_check_md(result), encoding="utf-8")
+        print(f"已写出 {p}")
+    return 0 if result["ok"] else 1
+
+
+def cmd_plot_data(args) -> int:
+    from app.pipelines.research_analysis import analyze_table
+    from app.pipelines.scientific_figures import (
+        build_figure_story,
+        render_figure_caption,
+        render_scientific_svg,
+        validate_figure_story,
+    )
+
+    if getattr(args, "analysis", ""):
+        analysis = json.loads(_read_text(args.analysis))
+    else:
+        analysis = analyze_table(
+            _read_text(args.data),
+            group_by=getattr(args, "group_by", None),
+            value_column=getattr(args, "value_column", None),
+        )
+    figure = render_scientific_svg(
+        analysis,
+        x_field=args.x,
+        y_field=args.y,
+        err_field=getattr(args, "err", None),
+        kind=args.kind,
+        panel_id=args.panel,
+        title=args.title,
+        claim_boundary=args.boundary,
+    )
+    story = build_figure_story(
+        analysis,
+        figure_id=args.figure_id,
+        label=args.label,
+        scientific_question=args.question,
+        claim=args.claim,
+        intended_conclusion=args.conclusion,
+        claim_boundary=args.boundary,
+        results_units=[u.strip() for u in args.results_unit.split(",") if u.strip()],
+        hero_panel=args.panel,
+        source_data=figure["data_sha256"],
+    )
+    caption = render_figure_caption(story, figure, analysis)
+    check = validate_figure_story(story, asset_sha256=figure["sha256"],
+                                 declared_asset_sha256=figure["sha256"])
+    if args.out:
+        p = Path(args.out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(figure["svg"], encoding="utf-8")
+        print(f"已写出 {p}")
+    if getattr(args, "story_out", ""):
+        _emit(story, args.story_out)
+    if getattr(args, "caption_out", ""):
+        p = Path(args.caption_out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(caption, encoding="utf-8")
+        print(f"已写出 {p}")
+    print(
+        f"科学数据绘图：{figure['kind']} / n={figure['n']} / 单位 {figure['unit']}；"
+        f"故事契约 {'PASS' if check['ok'] else 'FAIL'}；SVG sha256={figure['sha256'][:12]}"
+    )
+    if getattr(args, "json", False):
+        print(json.dumps({"figure": {k: v for k, v in figure.items() if k != "svg"},
+                          "story": story, "caption": caption, "check": check},
+                         ensure_ascii=False, indent=2))
+    return 0 if check["ok"] else 1
+
+
+def cmd_chat_intake(args) -> int:
+    from app.pipelines.manuscript_delivery import parse_chat_intake
+
+    current = json.loads(_read_text(args.current)) if getattr(args, "current", "") else None
+    state = parse_chat_intake(args.message or "", current=current)
+    print(f"聊天提交解析：{'完整' if state['complete'] else '待补充'}；缺失 {state['missing_fields']}")
+    for q in state["questions"]:
+        print(f"  ? {q}")
+    if getattr(args, "json", False):
+        print(json.dumps(state, ensure_ascii=False, indent=2))
+    if getattr(args, "out", ""):
+        _emit(state, args.out)
+    return 0 if state["complete"] else 2
+
+
+def cmd_deliver_manuscript(args) -> int:
+    from app.pipelines.manuscript_delivery import assemble_manuscript, parse_chat_intake
+
+    raw_intake = _read_text(args.intake)
+    try:
+        parsed = json.loads(raw_intake)
+        intake = parsed.get("intake", parsed) if isinstance(parsed, dict) else parsed
+    except json.JSONDecodeError:
+        intake = parse_chat_intake(raw_intake)["intake"]
+    sections = json.loads(_read_text(args.sections))
+    kwargs = {"sections": sections, "output_dir": args.out_dir, "package_name": args.package}
+    for attr, key in (
+        ("evidence", "evidence_blocks"), ("support_bank", "support_bank"),
+        ("results_validation", "results_validation"), ("evidence_ledger", "evidence_ledger"),
+        ("literature_review", "literature_review"), ("figure_story", "figure_story"),
+        ("references", "references"),
+    ):
+        p = getattr(args, attr, "")
+        if p:
+            kwargs[key] = json.loads(_read_text(p))
+    for attr, key in (("figure_svg", "figure_svg"), ("figure_caption", "figure_caption")):
+        p = getattr(args, attr, "")
+        if p:
+            kwargs[key] = _read_text(p)
+    result = assemble_manuscript(intake, **kwargs)
+    if not result["ok"]:
+        print(f"可编辑稿件交付阻断（{result['stage']}）：")
+        for item in result["findings"]:
+            print(f"  [error] {item}")
+        if getattr(args, "json", False):
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 1
+    print(
+        f"可编辑稿件交付：PASS；{len(result['files'])} 个文件；"
+        f"ZIP sha256={result['zip_sha256'][:12]}；警告 {len(result['warnings'])}"
+    )
+    print(f"  {result['zip_path']}")
+    if getattr(args, "json", False):
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

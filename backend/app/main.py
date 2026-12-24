@@ -23,6 +23,7 @@ from app.api.routes import (
     projects,
     prompts,
     sessions,
+    workflow,
 )
 from app.core.config import get_settings
 from app.core.errors import AppError, ValidationFailedError
@@ -113,6 +114,7 @@ def create_app() -> FastAPI:
     api_router.include_router(projects.router)
     api_router.include_router(glossary.router)
     api_router.include_router(docs_report.router)
+    api_router.include_router(workflow.router)
     app.include_router(api_router)
 
     # 探针直接挂在根路径，方便容器与前端探活

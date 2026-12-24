@@ -63,7 +63,7 @@ python -m app.cli reference-inventory ../output/paperspine_demo/refs.bib \
 ## 未引入的范围
 
 - 不引入 Skill 包的 `SKILL.md` / manifest / 五段 Agent 编排形态。
-- 不做论文代写、Followwriting、科研绘图与可编辑稿件交付——超出「个人研读辅助」定位。
+- 本批不做论文代写、Followwriting、科研绘图与可编辑稿件交付——超出「个人研读辅助」定位；后续第二批已按离线纯函数口径补齐审阅文献、分析、科学绘图与聊天交付可编辑稿件，见 `docs/PAPERSPINE_WORKFLOW.md`。
 - 不引入联网依赖（Crossref 核验仍只是 `verify-refs` 的可选 `--online`）。
 - 不引入额外第三方依赖，三项能力全部沿用 `backend/requirements.txt` 中的标准库与现有模块。
 
