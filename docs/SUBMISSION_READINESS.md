@@ -1,11 +1,11 @@
 # 竞赛提交就绪检查
 
-> 生成时间：2026-12-24T15:54:48+08:00
+> 生成时间：2026-12-25T19:30:11+08:00
 > 结论：**不可提交**；PASS 15 / WARN 0 / BLOCKED 2
 
 | 状态 | 检查项 | 说明 | 处理建议 |
 | --- | --- | --- | --- |
-| BLOCKED | 工作区干净 | 有 4 个未提交改动 | 先按语义提交或撤销，确保评审看到的是一致版本 |
+| BLOCKED | 工作区干净 | 有 3 个未提交改动 | 先按语义提交或撤销，确保评审看到的是一致版本 |
 | PASS | 公开仓库 / 评审权限 | origin	https://github.com/78917891-cell/litrate-rag.git (fetch) | — |
 | PASS | 版本 tag | 已有 v1.0.0 / v1.1.0 / v1.2.0；最近 tag=v1.2.0 | — |
 | PASS | 交付文件 README.md | 90,099 bytes，已入库 | — |
@@ -14,7 +14,7 @@
 | PASS | 交付文件 docs/PROMPT_HISTORY_SNAPSHOT.md | 75,228 bytes，已入库 | — |
 | PASS | 交付文件 docs/PROMPT_LOG.md | 84,903 bytes，已入库 | — |
 | PASS | 交付文件 docs/EVAL_REPORT.md | 9,430 bytes，已入库 | — |
-| PASS | 交付文件 docs/借鉴与完善报告.docx | 4,324,088 bytes，已入库 | — |
+| PASS | 交付文件 docs/借鉴与完善报告.docx | 4,323,530 bytes，已入库 | — |
 | PASS | 交付文件 答辩PPT/答辩PPT.pptx | 53,133 bytes，已入库 | — |
 | PASS | 本地 1080p 演示视频 | 15,311,238 bytes | — |
 | BLOCKED | 公开视频链接 | README 中没有 B 站/抖音/腾讯视频/YouTube 链接 | 把 1080p 视频上传到公开平台，将链接填入 README §9.2 和提交系统（不要交网盘链接） |
