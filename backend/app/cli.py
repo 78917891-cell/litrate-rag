@@ -577,6 +577,18 @@ def cmd_deliver_manuscript(args) -> int:
     return impl(args)
 
 
+def cmd_formula_figure(args) -> int:
+    from app.cli_research import cmd_formula_figure as impl
+
+    return impl(args)
+
+
+def cmd_innovation_scan(args) -> int:
+    from app.cli_research import cmd_innovation_scan as impl
+
+    return impl(args)
+
+
 def main() -> int:
     load_env_file()
     from app.core.profiles import PROFILE_NAMES
@@ -771,6 +783,34 @@ def main() -> int:
     p_pd.add_argument("--caption-out", default="")
     p_pd.add_argument("--json", action="store_true")
     p_pd.set_defaults(func=cmd_plot_data)
+
+    p_ff = sub.add_parser("formula-figure", help="公式机制图解：按公式/机制用示例数值确定性生成可编辑 SVG")
+    p_ff.add_argument("--formula", default="", help="公式，如 \"f = r + a * (d - r)\"")
+    p_ff.add_argument("--mechanism", default="",
+                      choices=("", "residual_gate", "weighted_update", "triplet_margin",
+                               "masked_attention", "topk_routing", "distance_selection",
+                               "local_filter", "generic_expression"),
+                      help="显式机制（留空按公式结构自动识别）")
+    p_ff.add_argument("--values", default="", help="标量/向量示例值：JSON 对象或 k=v; k=v")
+    p_ff.add_argument("--spec", default="", help="结构型机制的输入规格 JSON（如 scores/values/points/kernel）")
+    p_ff.add_argument("--title", default="")
+    p_ff.add_argument("--out", default="", help="SVG 输出路径")
+    p_ff.add_argument("--caption-out", default="")
+    p_ff.add_argument("--json-out", default="")
+    p_ff.add_argument("--json", action="store_true")
+    p_ff.set_defaults(func=cmd_formula_figure)
+
+    p_is = sub.add_parser("innovation-scan", help="创新点线索扫描：候选创新点 + 方法图草稿 + 复核清单")
+    p_is.add_argument("--input", default="", help="方法描述 Markdown / 文本文件")
+    p_is.add_argument("--text", default="", help="直接传入方法描述文本")
+    p_is.add_argument("--formulas", default="", help="公式文件（每行一条）或 JSON 数组")
+    p_is.add_argument("--ablations", default="", help="消融 JSON：[{component, metric, baseline, variant, higher_is_better}]")
+    p_is.add_argument("--evidence", default="", help="证据块文件（每行一条，[E1] 开头）")
+    p_is.add_argument("--title", default="")
+    p_is.add_argument("--out", default="", help="JSON 输出路径")
+    p_is.add_argument("--report-md", default="", help="Markdown 报告输出路径")
+    p_is.add_argument("--json", action="store_true")
+    p_is.set_defaults(func=cmd_innovation_scan)
 
     p_ci = sub.add_parser("chat-intake", help="聊天提交解析与缺失决策追问")
     p_ci.add_argument("message", nargs="?", default="")

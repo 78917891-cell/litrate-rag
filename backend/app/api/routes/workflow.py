@@ -14,6 +14,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.core.errors import ValidationFailedError
+from app.pipelines.formula_figure import export_formula_figure
+from app.pipelines.innovation_finder import export_innovation_scan
 from app.pipelines.manuscript_delivery import (
     DELIVERY_VERSION,
     WORKFLOW_PRESETS,
@@ -41,6 +43,22 @@ class DeliverRequest(BaseModel):
     figure_svg: str | None = None
     figure_caption: str | None = None
     references: list[str] = Field(default_factory=list)
+
+
+class FormulaFigureRequest(BaseModel):
+    formula: str = ""
+    mechanism: str | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
+    spec: dict[str, Any] = Field(default_factory=dict)
+    title: str = ""
+
+
+class InnovationScanRequest(BaseModel):
+    method_text: str
+    formulas: list[str] = Field(default_factory=list)
+    ablations: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_blocks: list[Any] = Field(default_factory=list)
+    title: str = ""
 
 
 def _resolve_intake(value: dict[str, Any] | str) -> dict[str, Any]:
@@ -81,6 +99,36 @@ def _or_422(result: dict) -> dict:
 def workflow_presets() -> list[dict]:
     """四阶段聊天提示词：审阅文献 / 进行分析 / 绘制科学数据 / 提交可编辑论文。"""
     return WORKFLOW_PRESETS
+
+
+@router.post("/formula-figure")
+def formula_figure(req: FormulaFigureRequest) -> dict:
+    """公式机制图解：示意数值由公式与输入确定性计算，输出可编辑 SVG。"""
+    try:
+        return export_formula_figure(
+            req.formula,
+            mechanism=req.mechanism or None,
+            values=req.values,
+            spec=req.spec,
+            title=req.title,
+        )
+    except ValueError as exc:
+        raise ValidationFailedError("公式图解生成失败", details={"error": str(exc)}) from exc
+
+
+@router.post("/innovation-scan")
+def innovation_scan(req: InnovationScanRequest) -> dict:
+    """创新点线索扫描：候选线索、方法图草稿、消融匹配与复核清单（advisory only）。"""
+    try:
+        return export_innovation_scan(
+            req.method_text,
+            formulas=req.formulas,
+            ablations=req.ablations,
+            evidence_blocks=req.evidence_blocks,
+            title=req.title,
+        )
+    except ValueError as exc:
+        raise ValidationFailedError("创新点线索扫描失败", details={"error": str(exc)}) from exc
 
 
 @router.post("/intake")

@@ -494,3 +494,161 @@ def cmd_deliver_manuscript(args) -> int:
     if getattr(args, "json", False):
         print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
+
+
+def _parse_mapping(raw: str, *, label: str = "参数") -> dict:
+    """解析 JSON 对象或 k=v; k=v 文本为字典。"""
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    p = Path(text)
+    if p.exists() and p.is_file():
+        text = p.read_text(encoding="utf-8-sig").strip()
+    if text.startswith("{"):
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            raise ValueError(f"{label} JSON 必须是对象")
+        return data
+    out: dict = {}
+    parts = re.split(r"[,;]\s*(?=[A-Za-z_α-ωΑ-Ω\u4e00-\u9fff][\w\u4e00-\u9fff]*\s*=)", text)
+    for part in parts:
+        if not part.strip():
+            continue
+        if "=" not in part:
+            raise ValueError(f"{label} 需要 k=v 形式或 JSON 对象：{part!r}")
+        key, val = part.split("=", 1)
+        key, val = key.strip(), val.strip()
+        try:
+            parsed = json.loads(val)
+        except json.JSONDecodeError:
+            try:
+                parsed = float(val)
+            except ValueError:
+                parsed = val
+        out[key] = parsed
+    return out
+
+
+def cmd_formula_figure(args) -> int:
+    from app.pipelines.formula_figure import (
+        FORMULA_FIGURE_VERSION,
+        FormulaError,
+        export_formula_figure,
+    )
+
+    try:
+        values = _parse_mapping(getattr(args, "values", ""), label="--values")
+        spec = _parse_mapping(getattr(args, "spec", ""), label="--spec")
+        result = export_formula_figure(
+            getattr(args, "formula", "") or "",
+            mechanism=(getattr(args, "mechanism", "") or None),
+            values=values,
+            spec=spec,
+            title=getattr(args, "title", "") or "",
+        )
+    except (FormulaError, ValueError, json.JSONDecodeError) as exc:
+        print(f"公式图解失败：{exc}", file=sys.stderr)
+        return 2
+
+    if getattr(args, "out", ""):
+        p = Path(args.out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(result["svg"], encoding="utf-8")
+        print(f"已写出 {p}")
+    if getattr(args, "caption_out", ""):
+        p = Path(args.caption_out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(result["caption"], encoding="utf-8")
+        print(f"已写出 {p}")
+    summary = {k: v for k, v in result.items() if k not in ("svg", "example", "caption")}
+    summary["example"] = result["example"]
+    summary["caption"] = result["caption"]
+    if getattr(args, "json_out", ""):
+        _emit(summary, args.json_out)
+    ex = result["example"]
+    print(
+        f"公式图解：{result['mechanism']}（{result['mechanism_label']}）；"
+        f"示意结果={ex.get('result')}；SVG sha256={result['sha256'][:12]}；"
+        f"图元 {result['n_objects']} 个；版本 {FORMULA_FIGURE_VERSION}"
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_innovation_scan(args) -> int:
+    from app.pipelines.innovation_finder import export_innovation_scan
+
+    if getattr(args, "input", ""):
+        text = _read_text(args.input)
+    else:
+        text = getattr(args, "text", "") or ""
+    if not text.strip():
+        print("创新点扫描失败：必须提供 --input 文件或 --text 文本", file=sys.stderr)
+        return 2
+
+    formulas: list[str] = []
+    raw_formulas = getattr(args, "formulas", "") or ""
+    if raw_formulas:
+        raw = _read_text(raw_formulas) if Path(raw_formulas).exists() else raw_formulas
+        stripped = raw.strip()
+        if stripped.startswith("["):
+            formulas = [str(x) for x in json.loads(stripped)]
+        else:
+            formulas = [ln.strip() for ln in raw.splitlines()
+                        if ln.strip() and not ln.strip().startswith("#")]
+
+    ablations: list[dict] = []
+    raw_ablations = getattr(args, "ablations", "") or ""
+    if raw_ablations:
+        raw = _read_text(raw_ablations) if Path(raw_ablations).exists() else raw_ablations
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            data = data.get("ablations", [])
+        if not isinstance(data, list):
+            print("创新点扫描失败：--ablations 必须是 JSON 列表或含 ablations 字段的对象", file=sys.stderr)
+            return 2
+        ablations = data
+
+    evidence: list[str] = []
+    if getattr(args, "evidence", ""):
+        evidence = [ln.strip() for ln in _read_text(args.evidence).splitlines() if ln.strip()]
+
+    try:
+        report = export_innovation_scan(
+            text,
+            formulas=formulas,
+            ablations=ablations,
+            evidence_blocks=evidence,
+            title=getattr(args, "title", "") or "",
+        )
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"创新点扫描失败：{exc}", file=sys.stderr)
+        return 2
+
+    markdown = report.get("report_md", "")
+    payload = {k: v for k, v in report.items() if k != "report_md"}
+    if getattr(args, "report_md", ""):
+        p = Path(args.report_md)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(markdown, encoding="utf-8")
+        print(f"已写出 {p}")
+    if getattr(args, "out", ""):
+        _emit(payload, args.out)
+
+    print(
+        f"创新点线索扫描：候选 {report['stats']['candidates']} 条 / 句子 {report['stats']['units']}；"
+        f"公式 {report['stats']['formulas']}；消融 {report['stats']['ablations']}；"
+        f"注意 {len(report['cautions'])} 条"
+    )
+    if report.get("decisive"):
+        d = report["decisive"]
+        print(f"  首选：{d['main_message'][:80]}")
+        print(f"  机制：{d['mechanism']}；建议画法：{d['operation']['encoding'][:70]}")
+    else:
+        print("  未发现达到阈值的候选线索")
+    for c in report["candidates"]:
+        print(f"  {c['id']} [{c['level']} {c['score']}] {c['sentence'][:70]}")
+    if getattr(args, "json", False):
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0 if report["ok"] else 1
