@@ -285,7 +285,92 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+  workflowFormulaFigure: (payload: FormulaFigurePayload) =>
+    request<FormulaFigureResult>("/workflow/formula-figure", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  workflowInnovationScan: (payload: InnovationScanPayload) =>
+    request<InnovationScanResult>("/workflow/innovation-scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
 };
+
+export interface FormulaFigurePayload {
+  formula?: string;
+  mechanism?: string | null;
+  values?: Record<string, unknown>;
+  spec?: Record<string, unknown>;
+  title?: string;
+}
+
+export interface FormulaFigureResult {
+  version: string;
+  mechanism: string;
+  mechanism_label: string;
+  title: string;
+  formula: string;
+  schematic: boolean;
+  svg: string;
+  sha256: string;
+  width: number;
+  height: number;
+  n_objects: number;
+  caption: string;
+  example: {
+    inputs: Record<string, unknown>;
+    steps: Array<{ label: string; expr: string; value: unknown }>;
+    result: unknown;
+    checks: string[];
+    boundary: string;
+  };
+}
+
+export interface InnovationScanPayload {
+  method_text: string;
+  formulas?: string[];
+  ablations?: Array<Record<string, unknown>>;
+  evidence_blocks?: Array<Record<string, unknown> | string>;
+  title?: string;
+}
+
+export interface InnovationCandidate {
+  id: string;
+  kind: string;
+  sentence: string;
+  source: string;
+  score: number;
+  level: string;
+  mechanisms?: string[];
+  evidence_ids?: string[];
+  cautions?: string[];
+}
+
+export interface InnovationScanResult {
+  version: string;
+  ok: boolean;
+  title: string;
+  advisory_only: boolean;
+  note: string;
+  stats: { units: number; candidates: number; formulas: number; ablations: number; evidence_anchors: number };
+  decisive: {
+    reader_question: string;
+    main_message: string;
+    mechanism: string;
+    operation: { encoding: string; evidence_status: string; source: string };
+  } | null;
+  candidates: InnovationCandidate[];
+  method_graph: {
+    nodes: Array<{ id: string; label: string; source: string; emphasis: string; representation: string }>;
+    edges: Array<{ id: string; from: string; to: string; kind: string; meaning: string }>;
+  };
+  omit: Array<{ item: string; reason: string; source: string }>;
+  review_focus: Array<{ region: string; question: string }>;
+  cautions: string[];
+}
 
 export interface WorkflowPreset {
   id: string;
