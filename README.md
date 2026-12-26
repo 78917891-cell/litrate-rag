@@ -155,6 +155,8 @@
 82. **科学数据绘图与图表故事**（参照 PaperSpine 的 `$paper-spine-figures` / `figure_story_check.py`）：`python -m app.cli plot-data` 从真实数值确定性绘制独立可编辑 SVG（bar / line / scatter，含误差棒、单位、n 与数据指纹），并生成图表故事契约与图注，校验主面板、证据锚点、主张边界与正文交叉引用（`figure-story-lex-v1`）
 83. **聊天提交决策解析**（参照 PaperSpine 的 `interactive-intake.md`）：`python -m app.cli chat-intake` 或前端 `/workflow` 页面，从聊天消息增量收集标题、场景、语言、格式等决策，只追问缺失的必要项，不强制问卷（`manuscript-delivery-lex-v1`）
 84. **可编辑论文包交付**（参照 PaperSpine 的 `$paper-spine-deliver` / `execution_receipt.py`）：`python -m app.cli deliver-manuscript` 或 `POST /api/v1/workflow/deliver/zip` 打包 Markdown 主源、零依赖 DOCX、SVG 矢量图、图注、证据附件与逐文件 SHA-256 收据；交付前运行稿件守卫与故事/正文引用校验，存在 error 即阻断
+85. **公式机制示意图**（借鉴 MethodDraw 的 `visual-math.md` / `mechanisms.py`）：`python -m app.cli formula-figure` 或 `POST /api/v1/workflow/formula-figure` 用 AST 白名单安全解析公式，自动识别残差门控、加权更新、三元组间隔、掩码注意力、Top-k 路由、距离选择、局部滤波与通用表达式八类机制，用给定示例值确定性复算并输出独立可编辑 SVG + 图注（含 `a=0` 回到基线等数值核对与“示意不代表实测”边界，`formula-figure-lex-v1`）
+86. **创新点线索扫描**（借鉴 MethodDraw 的 `art-direction.md` / 删减测试）：`python -m app.cli innovation-scan` 或 `POST /api/v1/workflow/innovation-scan` 从方法文本、公式、消融与 `[E*]` 证据块扫描候选创新点——线索词表打分、消融差值与相对百分比、方法图草稿（规则推断需原文核实）、可移入图注的常规细节、成品图复核问题与诚实边界；不判断新颖性、不自动改写正文（`innovation-scan-lex-v1`）。两项来源与不做范围见 `docs/METHODDRAW_BORROW.md`
 
 ---
 
@@ -781,6 +783,8 @@ python -m app.cli ask "Figure 3 说明了什么结论？"
 | POST | `/api/v1/workflow/intake` | 聊天提交决策解析与缺失项追问 |
 | POST | `/api/v1/workflow/deliver` | 生成可编辑稿件包并返回逐文件哈希与 ZIP 路径 |
 | POST | `/api/v1/workflow/deliver/zip` | 直接下载可编辑稿件包 ZIP（含 `X-Literag-Zip-Sha256`） |
+| POST | `/api/v1/workflow/formula-figure` | 公式机制示意图：安全解析 + 示例复算 + 可编辑 SVG + 图注 |
+| POST | `/api/v1/workflow/innovation-scan` | 创新点线索扫描：候选、方法图草稿、消融匹配与复核注意 |
 
 ---
 
@@ -796,10 +800,10 @@ python backend/scripts/verify.py --only pytest,tsc
 依次跑后端 pytest、前端 `tsc --noEmit`、CLI 运行时能力、eval-diff 自比冒烟，打印每阶段真实退出码；
 单项失败不会阻断后续阶段，最后汇总 `PASS/FAIL`。不会启动服务、不联网装依赖、不改业务数据。
 
-### 8.1 单元测试（pytest，790 个用例）
+### 8.1 单元测试（pytest，836 个用例）
 
 ```bash
-cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 790 passed, 2 skipped
+cd backend && python -m pytest tests/ -q -p no:cacheprovider   # 836 passed, 2 skipped
 ```
 
 覆盖纯逻辑，不需要 GPU 与网络：分块（父子块 / 图表编号 / 符号词典 / 交叉引用锚点 / 子块语义 overlap）、
@@ -821,7 +825,8 @@ BM25 分词与打分、RRF 融合、多篇均衡、证据预算两级裁剪（�
 **配置指纹白名单完整性、预设名不进 hash、浮点归一（`test_fingerprint.py`）**、
 **证据胶囊的 hash 边界与篡改检测（`test_evidence_capsule.py`）**、
 **检索门禁的阈值方向、基线回归与口径可比性（`test_retrieval_gate.py`）**、
-**真实 PDF 从上传到引用答案的端到端主链路（`test_end_to_end.py`）**。
+**真实 PDF 从上传到引用答案的端到端主链路（`test_end_to_end.py`）**、
+**公式安全解析 / 八类机制复算与 SVG 可编辑性 / 创新点线索扫描与消融匹配（`test_methoddraw_borrow.py`）**。
 
 ### 8.2 检索与生成评测（Naive vs 改进版）
 
@@ -900,7 +905,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `backend/scripts/eval_diff.py` —— 报告对比工具（无需重跑模型即可看前后变化）
 - [x] `docs/GIT_CONVENTIONS.md` —— Commit 规范 + 分支策略 + Release tag 说明（含 v1.2.0 发布说明）
 - [x] `答辩PPT/答辩PPT.pptx` —— 9 页答辩演示（封面 / 痛点 / 架构 / 检索链路 / 创新点 / 演示场景 / 评测驱动 / 工程特色与展望），早期版本；本次比赛核心交付为下方的技术文档 PDF、演示视频与 Prompt 历史快照
-- [x] 单元测试 790 个（pytest；另有 2 项环境相关 skip）
+- [x] 单元测试 836 个（pytest；另有 2 项环境相关 skip）
 - [x] 一键验收入口 `backend/scripts/verify.py`（pytest + tsc + CLI info + eval-diff 自比）
 - [x] 运行时留痕：每次模型调用写入 `data/devlogs/YYYY-MM-DD.jsonl`，前端可查可导出
 - [x] 演示视频（比赛版）：`demo/Literag演示视频_1080p.mp4` —— MP4 / 1920×1080 / 24fps / 466.5 秒（7 分 46 秒）/ H.264 + AAC 中文旁白；由 15 个真实界面功能镜头 + 5 段「AI 协同过程复现展示」组成，其中 AI 协同段 229.2s～453.3s 共 **224.1 秒（3.73 分钟）**，依据 `docs/PROMPT_HISTORY_SNAPSHOT.md` 的 5 条迭代链逐帧标注证据等级，不伪造逐轮对话。分镜见 `docs/DEMO_SCRIPT.md`。
@@ -912,6 +917,7 @@ SSE 的流式分帧、图片是否真的吐得出 PNG 字节。
 - [x] `docs/项目技术报告.md` —— 九章结构技术报告（摘要 / 背景与需求 / 总体方案 / 关键技术与实现 / 功能演示 / 实验测试 / 创新点与应用价值 / 总结与展望 / 参考文献与附录），数字与交付物均可核对到仓库原文。
 - [x] `docs/PAPERSPINE_BORROW.md` —— 参照 PaperSpine 落地的三项科研证据能力（支持库生成与校验、导出稿件守卫、参考文献清单索引）的对照、命令、实测输出与范围说明。
 - [x] `docs/PAPERSPINE_WORKFLOW.md` —— 参照 PaperSpine 落地的四项科研流程能力与聊天交付（审阅文献、数据分析、科学绘图、可编辑论文包）的对照、命令、实测输出与边界声明。
+- [x] `docs/METHODDRAW_BORROW.md` —— 借鉴 MethodDraw 的公式机制示意图与创新点线索扫描的对照、八类机制、CLI/API 用法、实测输出与不做范围。
 
 ### 9.1 赛事要求 2.1 / 2.2 / 2.3 交付物对照
 

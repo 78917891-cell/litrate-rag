@@ -1083,6 +1083,36 @@ figures → review → deliver；本轮只取与「证据可核查」直接相�
 
 ---
 
+## 6.30 借鉴 MethodDraw：用公式做机制示意图与规则化寻找创新点（第 46 轮 · 2026-12-25）
+
+- 输入：用户要求借鉴 `https://github.com/whiteMo0623/MethodDraw.git` 中「通过公式做图」以及「寻找创新点」的方法。
+- 调研：`references/visual-math.md`（从公式读操作数/作用轴/条件/结果，用可跟踪示例值画出决定性计算，
+  保留门控范围/归一化轴/符号方向/截断/软硬选择等限定）、`references/art-direction.md`
+  （读图问题 → 沿真实依赖核对 → 删减测试 → 从公式反推图形 → 版面草图 → 成品图复核）、
+  `references/design-plan.md`、`references/design-and-priors.md`、`scripts/mechanisms.py`（20 个 recipe）、
+  `tranad/method.md`。
+- 落地（全部离线纯规则，不增依赖、不引入 Skill 包形态）：
+  - `backend/app/pipelines/formula_figure.py`（`formula-figure-lex-v1`）：Unicode 规范化 +
+    隐式乘法补全 + Python `ast` 白名单安全解析（拒绝属性/下标/条件表达式/`__` 前缀/非数值常量/非白名单函数）；
+    八类机制（残差门控、加权更新、三元组间隔、掩码注意力、Top-k 路由、距离选择、局部滤波、通用表达式）
+    确定性示例复算与范围校验（门控/权重 `[0,1]`、核非负且和为 1、概率和为 1、`margin ≥ 0`、行索引范围）；
+    独立可编辑 SVG（根元素带 `data-mechanism`/`data-version`，图元独立 `id`）+ 图注 + 示意边界。
+  - `backend/app/pipelines/innovation_finder.py`（`innovation-scan-lex-v1`）：方法文本按 `#` 分节与句末标点切句，
+    线索词表（新颖/对照/机制/公式/常规细节）打分排序，消融 `delta` / `relative_percent` / `improved` 加权并显式列出
+    未匹配项；输出主线、候选（primary/support/context，最多 6 条）、方法图草稿（`derived_by_rule=True`）、
+    可移入图注的常规细节、成品图复核问题、`cautions` 与 Markdown 报告；公式候选固定带「不能仅凭公式断言贡献」注意。
+  - CLI 新增 `formula-figure`、`innovation-scan` 两个子命令；API 新增
+    `POST /api/v1/workflow/formula-figure` 与 `POST /api/v1/workflow/innovation-scan`（参数非法 422）；
+    前端 `/workflow` 页面新增两张卡片（SVG 内联预览 + 图注 + sha256）。
+- 实现细节：隐式乘法数字规则加 `(?![eE][+-]?\d)` 避免破坏 `1e-3`；`evidence_ids` 去掉方括号改为 `['E1']`；
+  `CONTRAST_CUES` 补裸词「不同」；`_fmt_value` 支持 dict 与嵌套 list 以正确显示路由字典和注意力输出矩阵；
+  八类机制 SVG 已用无头浏览器逐张截图目视检查并修正 4 处排版问题。
+- 验证：新增 46 项单测（`test_methoddraw_borrow.py`）；完整 pytest **836 passed / 2 skipped**
+  （原 790 + 本轮 46，零回归）；`verify.py` 5/5；前端 `tsc --noEmit` 零错误；
+  `check_numbers.py` PASS 6 / WARN 0 / BLOCKED 0。端到端实测输出见 `docs/METHODDRAW_BORROW.md`。
+
+---
+
 ## 7. 当前遗留与下一步
 
 - [x] ~~论文去重（同一 PDF 重复导入）~~ —— 已完成（内容 sha256 + `reused` 标记，前端有提示）

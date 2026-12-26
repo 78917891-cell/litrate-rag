@@ -334,7 +334,7 @@ python backend/scripts/check_submission.py
 # 两项 BLOCKED 是平台侧事项：公开视频链接未填 + 工作区有未跟踪的 output/ 目录；不代造假通过
 
 cd backend && python -m pytest tests -q -p no:cacheprovider
-# 期望：790 passed, 2 skipped
+# 期望：836 passed, 2 skipped
 ```
 
 本轮 Nature 写法相关测试分布：`test_nature_writing.py` 13 项、`test_doc_consistency.py` 16 项、
